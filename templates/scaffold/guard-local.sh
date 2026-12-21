@@ -37,8 +37,28 @@ case "$cmd" in
   *".env"*|*"id_rsa"*|*".pem"*|*"credentials.json"*|*"keystore"*|*"mnemonic"*|*".key"*|*"PRIVATE_KEY"*|*"SECRET_KEY"*|*"_TOKEN="*|*"API_KEY="*)
     echo "BLOCKED by guard-local [C-01]: secret material is off-limits (fallback guard — plugin may be absent)." >&2
     exit 2 ;;
-  *"git push --force"*|*"push -f "*|*"push -f")
-    echo "BLOCKED by guard-local [C-02]: force-push is human-only (fallback guard — plugin may be absent)." >&2
-    exit 2 ;;
 esac
+
+# C-02, read word by word: the flag wherever it sits after `push`, a `+refspec`,
+# or a short-flag cluster holding f. A literal pattern caught the flag only when
+# it came straight after `push` (outside review, 2026-12). Self-contained on
+# purpose; the plugin's own guard has the same reading in hooks/_parse.sh.
+seps=${cmd//&&/$'\n'}; seps=${seps//||/$'\n'}; seps=${seps//;/$'\n'}; seps=${seps//|/$'\n'}
+seps=${seps//[\"\'\\]/}; seps=${seps//[\`()]/ }
+while IFS= read -r seg; do
+  pushed=""
+  read -ra words <<< "$seg"
+  for w in ${words[@]+"${words[@]}"}; do
+    if [ -n "$pushed" ]; then
+      forced=""
+      case "$w" in --force|--force-with-lease|--force-with-lease=*|--force-if-includes|+?*) forced=1 ;; esac
+      [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && forced=1
+      if [ -n "$forced" ]; then
+        echo "BLOCKED by guard-local [C-02]: force-push is human-only (fallback guard — plugin may be absent)." >&2
+        exit 2
+      fi
+    fi
+    [ "$w" = "push" ] && pushed=1
+  done
+done <<< "$seps"
 exit 0

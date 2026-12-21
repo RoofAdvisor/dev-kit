@@ -1,5 +1,70 @@
 # Changelog
 
+## 2.7.0 — the gates that failed only in CI run before the push, and an outside review's findings
+
+An outside review of 2.6.0 (2026-12) listed ten findings; all were checked against the
+code and held. Separately, the run history showed where merge time went: 27 of dev-kit's
+last 56 `gates` runs failed, and 9 of the 10 whose logs survived were `check_rollback` on
+a pull-request body with no Rollback section, a check that could fail nowhere but CI.
+
+**Fail before the push, not after it**
+
+- **New `scripts/pr_preflight.sh <pr-body-file> [base-ref]`.** Runs `check_rollback`,
+  `check_commits` and `check_test_count` on the drafted body and the base branch: the
+  three gates that read something only CI had. `ship-it` runs it before `gh pr create`.
+  A base ref that does not resolve is a failure, not a skip.
+- **`check_rollback.py` reads the body from `PR_BODY_FILE`** as well as `PR_BODY`. A body
+  that was given and is empty now fails (it passed before, in CI too); a run given no
+  body at all still passes its migration half and says the Rollback section went unchecked.
+- **`verify.sh` takes origin's default branch as `BASE_REF`** when the caller exported
+  none and the branch is ahead of it, so `check_commits` and `check_test_count` run
+  locally. It also lists `check_rollback`'s body half as not checked, where it printed
+  `clean`.
+
+**Guards (review items 2 and 3)**
+
+- **A forced push and a root or home wipe are read word by word** (`hook_force_or_wipe`),
+  in `guard.sh` and the scaffolded fallback `guard-local.sh`. The literal patterns caught
+  the flag only straight after `push`, and a wipe only as `rm -rf /` or `rm -rf ~`:
+  `git push origin main --force`, `git push origin +main`, `rm -fr ~` and `rm -rf $HOME`
+  all passed. `--force-with-lease`, `-f` anywhere after `push`, a `-uf` cluster, split and
+  long `rm` flags, flags after the target, `$HOME` and `${HOME}` are now denied; `rm -rf`
+  of a scratch or home subfolder, a plain push and `--follow-tags` stay allowed.
+- **done-check sees a change that leaves no file to date.** It read `git status` line by
+  line, so a path with a space, a staged rename and a deletion were skipped when times
+  were compared. It now reads `-z`, and the marker lists the removals and renames a
+  verify ran with (`tracks=gone`, `gone=<path>`, written by `verify-record.sh` and
+  `dev-kit-verify-mark.sh`); one the marker does not list blocks. A marker from an older
+  writer lists none and is judged by mtime alone, as before, so a project pinning an
+  earlier kit cannot loop.
+
+**Supply chain (items 1, 4, 5, 6)**
+
+- **`claude-code-action` is pinned to a commit SHA** in all three workflow templates
+  (`bbf0250`, v1.0.298). Dependabot does not read `templates/`: refresh the pin at a release.
+- **`mcp.json.tmpl` pins both MCP servers** (`figma-developer-mcp@0.13.3`,
+  `@notionhq/notion-mcp-server@2.7.0`).
+- **`axe_audit.mjs` checks the CDN copy's sha384** before injecting it, and fetches it
+  itself; a copy that is not the reviewed 4.10.2 build is not run.
+- **The scaffold spec no longer pipes a web script into bash** for Foundry: fetch at a
+  fixed commit, check the sha256, then run.
+- `conformance_test.sh` holds the action pin, the MCP pins and the skill field below.
+
+**The rest (items 7 to 10)**
+
+- **Six skills are user-only for real.** `brandkit`, `governance`, `image-to-code`,
+  `migrate-design-system`, `prototype` and `redesign` carried `invocation: user`, a field
+  Claude Code does not read, so the model could trigger each and every session carried
+  its description. They now carry `disable-model-invocation: true`. Estimated at roughly
+  480 of the ~3,423 always-on tokens (1,937 characters of description); not re-measured.
+- `START_HERE.md` opens by saying this repo's hooks are on for any session started in it.
+- `PROVENANCE.md`: upstream `plugin87/ux-ui-agent-skills` added its MIT licence text
+  (`c684f4e`, 2026-09-13).
+- The two plan files under `docs/superpowers/plans/` no longer carry a home-folder path.
+
+**Upgrading.** A consumer's `gates` job fails a pull request whose body is empty, where
+it passed before. Hooks are stricter on a forced push in any word order.
+
 ## 2.6.0 — `decide`: a prototype round in place of a question to the owner
 
 Owner request of 2026-11-29: sessions were stopping on questions a person had to read, and

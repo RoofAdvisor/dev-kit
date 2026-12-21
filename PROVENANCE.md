@@ -10,8 +10,12 @@ Assembled 2026-08-31 as a Claude Code plugin.
   `kit/`. The dev-kit 2.0.0 merge retired the last two commands into
   `project-init` and `ship-it` respectively (see CHANGELOG) — **2 remain**,
   `/gate` and `/critique`.
-  **License:** MIT, declared in the upstream `package.json` (author plugin87); the repo
-  ships no LICENSE file — the manifest declaration is the grant relied on.
+  **License:** MIT. At adoption the upstream repo shipped no LICENSE file and the
+  `package.json` declaration (author plugin87) was the grant relied on. Upstream added the
+  MIT licence text on 2026-09-13 in commit `c684f4e` ("Ship the MIT licence text…",
+  `LICENSE`, © 2026 Thientan Soparat), checked 2026-12-20. Upstream's history was rewritten
+  since adoption: `2ffb677` is no longer an ancestor of its default branch, so the vendored
+  content predates the commit that carries the file.
 - **bergside/awesome-design-skills** (MIT, LICENSE file present; content by typeui.sh) —
   the 7 aesthetic systems (`clean`, `modern`, `friendly`, `premium`, `refined`,
   `spacious`, `enterprise`). At adoption these were 7 standalone skills, each
@@ -63,4 +67,4 @@ upstream's CLAUDE.md persona, bin/, evals/, tests/, templates/, CI, and `.mcp.js
 
 No install hooks; upstream CLI is a zero-dependency file copier; scripts are local
 verification tools (Playwright headless); exec calls only run the kit's own scripts on
-local files; the single external URL is an axe-core CDN fallback in `axe_audit.mjs`.
+local files; the single external URL is an axe-core CDN fallback in `axe_audit.mjs`, used only when the project has no local axe-core and injected only when its sha384 matches the pinned build.

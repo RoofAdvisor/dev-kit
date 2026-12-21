@@ -45,8 +45,19 @@ git add <explicit paths>
 git commit -m "<type>(<scope>): <summary>"
 ```
 
-Fill the PR body from `${CLAUDE_PLUGIN_ROOT}/templates/process/PR.template.md` and show it. Then ask
-before doing anything outward-facing:
+Fill the PR body from `${CLAUDE_PLUGIN_ROOT}/templates/process/PR.template.md`, save it to a file,
+and show it. Then run the gates CI would run on it, before anything is pushed:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr_preflight.sh" <drafted body>
+```
+
+It checks the body's Rollback section (O-02, O-03), the commit subjects (C-06) and the
+test count (C-08) against the base branch: the three gates that otherwise fail only
+after the push. Fix what it reports and re-run it; do not push on a failed preflight.
+A project that pins the kit runs the same script from
+`node_modules/@roofadvisor/dev-kit/scripts/`. Then ask before doing anything
+outward-facing:
 
 ```bash
 git push -u origin <branch>

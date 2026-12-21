@@ -72,9 +72,22 @@ fi
 #
 # OS junk is not source: Finder writes .DS_Store into every folder it opens, and
 # three of them in a main checkout blocked a session on 2026-09-30.
-status=$(git -C "$root" status --porcelain --untracked-files=all 2>/dev/null \
-  | sed 's/^...//' \
+#
+# Read NUL-delimited (-z), one path per entry. Line by line, git quotes a path that
+# holds a space or a non-ASCII byte and writes a rename as `old -> new`: neither is a
+# file name, so the staleness loop skipped both, and an edit to `my file.ts` after the
+# pass was certified (outside review, 2026-12). With -z a rename is `XY new\0old\0`;
+# the new name is the entry, and the old name is read off and dropped here (it is a
+# removal: see `gone` below).
+status=$(git -C "$root" status --porcelain -z --untracked-files=all 2>/dev/null \
+  | while IFS= read -r -d '' e; do
+      case "${e:0:2}" in (R?|?R|C?|?C) IFS= read -r -d '' _old || true ;; esac
+      printf '%s\n' "${e:3}"
+    done \
   | grep -Ev '^(docs|\.github|\.claude)/')
+# Removals and old names of renames: changes with no file left to date.
+gone=$(hook_gone_paths "$root" | grep -Ev '^(docs|\.github|\.claude)/')
+status=$(printf '%s\n%s\n' "$status" "$gone" | grep -v '^$' | sort -u)
 changed=$(
   {
     printf '%s\n' "$status" \
@@ -167,5 +180,31 @@ if [ "$newest" -gt "$mtime" ]; then
     echo "$outside"
   } >&2
   exit 2
+fi
+
+# A removal or a rename made after the verify. Nothing is left to date, so the marker
+# says which ones the run had in front of it (`gone=`, written by verify-record.sh and
+# dev-kit-verify-mark.sh): one it does not list came later. Only a marker that lists
+# removals at all (`tracks=gone`) is held to this. One from an older writer (a project
+# pinning an earlier kit, a vendored wrapper) lists none, and no re-run of that writer
+# could ever clear the block.
+if [ "$(hook_marker_field "$marker" tracks)" = "gone" ]; then
+  late=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    printf '%s\n' "$gone" | grep -Fxq -- "$f" || continue
+    grep -Fxq -- "gone=$f" "$marker" 2>/dev/null || late="$late  $f"$'\n'
+  done <<< "$changed"
+  if [ -n "$late" ]; then
+    {
+      echo "Source removed or renamed after the last verify run:"
+      printf '%s' "$late" | head -5
+      echo "Re-run verify before claiming done."
+      echo "$run_what"
+      echo "$counts"
+      echo "$outside"
+    } >&2
+    exit 2
+  fi
 fi
 exit 0

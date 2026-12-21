@@ -1,9 +1,9 @@
 {
-  "_README": "Project-scoped MCP servers, committed to git so the whole team shares the same connections. NO secrets live here: env values use ${VAR} expansion and are read from each person's environment at runtime. Set the variables in your shell or CI before launching. Delete the servers you do not use, and keep personal ones in your gitignored local config instead.",
+  "_README": "Project-scoped MCP servers, committed to git so the whole team shares the same connections. NO secrets live here: env values use ${VAR} expansion and are read from each person's environment at runtime. Set the variables in your shell or CI before launching. Each server is pinned to an exact version: `npx -y <name>` alone runs whatever was published last, with these keys in its environment. Raise a pin deliberately, after reading what changed. Delete the servers you do not use, and keep personal ones in your gitignored local config instead.",
   "mcpServers": {
     "figma": {
       "command": "npx",
-      "args": ["-y", "figma-developer-mcp", "--stdio"],
+      "args": ["-y", "figma-developer-mcp@0.13.3", "--stdio"],
       "env": {
         "FIGMA_API_KEY": "${FIGMA_API_KEY}"
       }
@@ -11,7 +11,7 @@
     "notion": {
       "_note": "Remove this block if the team does not keep specs in Notion.",
       "command": "npx",
-      "args": ["-y", "@notionhq/notion-mcp-server"],
+      "args": ["-y", "@notionhq/notion-mcp-server@2.7.0"],
       "env": {
         "NOTION_API_KEY": "${NOTION_API_KEY}"
       }

@@ -9,10 +9,12 @@
  * Exit 1 if any serious/critical violation (or any AA violation).
  *
  * Requires Playwright (skips cleanly if absent). axe-core is injected from
- * node_modules if present, else from a pinned CDN build (Chrome has network).
+ * node_modules if present, else from one pinned CDN build whose sha384 is checked
+ * before it is injected; a copy that does not match is not run.
  */
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { loadPlaywright } from './_playwright.mjs';
 let chromium;
 try { ({ chromium } = await loadPlaywright()); }
@@ -37,18 +39,36 @@ await page.goto('file://' + resolve(file), { waitUntil: 'networkidle' }).catch((
 await page.addStyleTag({ content: '*{transition:none!important;animation:none!important}' });
 if (dark) await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 
+// The project's own axe-core when it has one. Otherwise one pinned build from the CDN,
+// and only if its bytes are the ones reviewed: the version in a URL says what was asked
+// for, not what came back. The hash is of axe-core 4.10.2's axe.min.js as npm publishes
+// it; the CDN copy was byte-identical on 2026-12-20. Fetched here and injected as text,
+// so the page never loads a script nothing has checked.
+const AXE_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js';
+const AXE_SHA384 = '3NYxCdpLKVHfNs2FHPtg3qqaYuhq85m4mMnlHBlN0JzSpKYKct2PMGYfsKGaKIj4';
 const localAxe = resolve('node_modules/axe-core/axe.min.js');
+let axeWhy = 'no local copy + no network';
 try {
   if (existsSync(localAxe)) await page.addScriptTag({ path: localAxe });
-  else await page.addScriptTag({ url: 'https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js' });
+  else {
+    const res = await fetch(AXE_CDN);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = Buffer.from(await res.arrayBuffer());
+    const got = createHash('sha384').update(body).digest('base64');
+    if (got !== AXE_SHA384) {
+      axeWhy = `the CDN copy is not the reviewed build (sha384-${got})`;
+      throw new Error(axeWhy);
+    }
+    await page.addScriptTag({ content: body.toString('utf8') });
+  }
 } catch {
   // DS_REQUIRE_BROWSER means the caller (accuracy_report) counts this gate — a silent
   // skip would read as a pass, so it must fail instead.
   if (process.env.DS_REQUIRE_BROWSER) {
-    console.error('axe_audit: could not load axe-core (no local copy + no network) — FAIL (DS_REQUIRE_BROWSER set)');
+    console.error('axe_audit: could not load axe-core (' + axeWhy + ') — FAIL (DS_REQUIRE_BROWSER set)');
     await browser.close(); process.exit(1);
   }
-  console.log('axe_audit: could not load axe-core (no local copy + no network) — SKIPPED');
+  console.log('axe_audit: could not load axe-core (' + axeWhy + ') — SKIPPED');
   await browser.close(); process.exit(0);
 }
 

@@ -21,6 +21,8 @@
 #  - A run that finishes non-zero deletes the marker: the last verify of this tree
 #    failed, so no earlier pass speaks for it. An interrupt (Ctrl-C, TERM) is not a
 #    finished run and leaves the marker as it was.
+#  - The marker lists the removals and renames in the tree as the run starts. They have
+#    no file to date, so done-check blocks on one the marker does not list.
 #  - --as names which verify ran (full, or the project's declared fast check;
 #    .claude/verify.json). The marker records it with the command, and done-check
 #    names it when it blocks.
@@ -69,6 +71,22 @@ if [ -n "$root" ]; then
   stamp=$(mktemp "${TMPDIR:-/tmp}/$me.XXXXXX") || { echo "$me: cannot create a start stamp; refusing to run without one." >&2; exit 70; }
 fi
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# The removals and renames in the tree as the run STARTS, one path per line. They leave
+# no file to date, so done-check cannot judge them by mtime: the marker lists them, and
+# one the marker does not list was made after this run began. A copy of hook_gone_paths
+# (hooks/_parse.sh), since this script stands alone; keep the two alike.
+gone=""
+if [ -n "$root" ]; then
+  gone=$(git -C "$root" status --porcelain -z --untracked-files=no 2>/dev/null \
+    | while IFS= read -r -d '' e; do
+        xy=${e:0:2}
+        case "$xy" in
+          (R?|?R) IFS= read -r -d '' old || old=""; [ -n "$old" ] && printf '%s\n' "$old" ;;
+          (C?|?C) IFS= read -r -d '' old || true ;;
+        esac
+        case "$xy" in (*D*) printf '%s\n' "${e:3}" ;; esac
+      done)
+fi
 refusal=""
 [ -n "$stamp" ] && refusal="$stamp.refused"
 trap '[ -n "$stamp" ] && rm -f "$stamp" "$refusal"' EXIT
@@ -113,6 +131,8 @@ tmp="$marker.tmp.$$"
   echo "command=${cmdline% }"
   echo "started=$started"
   echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "tracks=gone"
+  if [ -n "$gone" ]; then printf '%s\n' "$gone" | sed 's/^/gone=/'; fi
 } > "$tmp" && touch -r "$stamp" "$tmp" && mv -f "$tmp" "$marker" || {
   rm -f "$tmp"
   echo "$me: the verify passed, but the marker could not be written to $marker." >&2

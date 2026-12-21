@@ -385,5 +385,51 @@ PY
 )
 
 echo
+echo "A user-only skill says so in a field Claude Code reads"
+# `invocation: user` is not a field Claude Code reads: six skills carried it and
+# the model could still trigger every one, with each description in every session.
+# `disable-model-invocation: true` is the switch.
+unread=$(grep -lE '^invocation:[[:space:]]*user[[:space:]]*$' "$KIT"/skills/*/SKILL.md 2>/dev/null || true)
+if [ -z "$unread" ]; then
+  echo "  PASS  no skill marks itself user-only with the unread 'invocation: user'"; pass=$((pass+1))
+else
+  echo "  FAIL  'invocation: user' does nothing — use 'disable-model-invocation: true':"; echo "$unread" | sed 's/^/        /'; fail=$((fail+1))
+fi
+
+echo
+echo "What a scaffolded repo runs with its keys is pinned to what was reviewed"
+# The Claude credential goes to claude-code-action, and claude.yml.tmpl gives it write
+# access to code. A tag can be moved to another commit; a full SHA cannot. Dependabot
+# does not read templates/, so these pins are refreshed by hand at a release: resolve
+# the tag (gh api repos/anthropics/claude-code-action/git/ref/tags/v1, then the tag
+# object's commit) and replace all three together.
+unpinned=$(grep -rnE 'uses:[[:space:]]*anthropics/claude-code-action@' "$KIT/templates" \
+  | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true)
+if [ -z "$unpinned" ]; then
+  echo "  PASS  every template pins claude-code-action to a full commit SHA"; pass=$((pass+1))
+else
+  echo "  FAIL  claude-code-action referenced by a tag or branch, which can move:"; echo "$unpinned" | sed 's/^/        /'; fail=$((fail+1))
+fi
+# The MCP servers get FIGMA_API_KEY and NOTION_API_KEY. `npx -y <name>` with no version
+# runs whatever was published last.
+if python3 - "$KIT/templates/scaffold/mcp.json.tmpl" <<'PY'
+import json, re, sys
+bad = []
+for name, srv in json.load(open(sys.argv[1]))["mcpServers"].items():
+    if srv.get("command") != "npx":
+        continue
+    pkgs = [a for a in srv.get("args", []) if not a.startswith("-")]
+    if not pkgs or not re.search(r".@\d+\.\d+\.\d+$", pkgs[0]):
+        bad.append(f"{name}: {pkgs[0] if pkgs else '(no package)'}")
+print("\n".join(bad))
+sys.exit(1 if bad else 0)
+PY
+then
+  echo "  PASS  every npx MCP server in mcp.json.tmpl names an exact version"; pass=$((pass+1))
+else
+  echo "  FAIL  an npx MCP server in mcp.json.tmpl has no exact version"; fail=$((fail+1))
+fi
+
+echo
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

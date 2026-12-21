@@ -79,6 +79,34 @@ check "blocks rm -rf /*"                   2 guard.sh '{"tool_input":{"command":
 check "blocks rm -rf ~ (terminal)"         2 guard.sh '{"tool_input":{"command":"rm -rf ~"}}'
 check "blocks rm -rf ~/ (terminal)"        2 guard.sh '{"tool_input":{"command":"rm -rf ~/"}}'
 
+# C-02 / C-09 — the flag wherever it sits, not one word order. An outside review
+# (2026-12) ran four commands past the literal patterns `git push --force` and
+# `rm -rf /`: a trailing --force, a `+refspec`, `-fr`, and $HOME. All four passed.
+check "blocks --force after the refspec"   2 guard.sh '{"tool_input":{"command":"git push origin main --force"}}'
+check "blocks a +refspec force push"       2 guard.sh '{"tool_input":{"command":"git push origin +main"}}'
+check "blocks --force-with-lease trailing" 2 guard.sh '{"tool_input":{"command":"git push origin main --force-with-lease"}}'
+check "blocks -f after the remote"         2 guard.sh '{"tool_input":{"command":"git push origin -f main"}}'
+check "blocks a -uf flag cluster"          2 guard.sh '{"tool_input":{"command":"git push -uf origin main"}}'
+check "blocks git -C dir push --force"     2 guard.sh '{"tool_input":{"command":"git -C sub push origin main --force"}}'
+check "blocks a force push after &&"       2 guard.sh '{"tool_input":{"command":"npm test && git push origin main --force"}}'
+check "blocks a force push inside bash -c" 2 guard.sh '{"tool_input":{"command":"bash -c \"git push origin main --force\""}}'
+check "allows a plain push"                0 guard.sh '{"tool_input":{"command":"git push origin main"}}'
+check "allows push -u to a feature branch" 0 guard.sh '{"tool_input":{"command":"git push -u origin fix/ff-only"}}'
+check "allows push --follow-tags"          0 guard.sh '{"tool_input":{"command":"git push --follow-tags origin main"}}'
+check "allows -f in a LATER command"       0 guard.sh '{"tool_input":{"command":"git push origin main && rm -f build.log"}}'
+check "blocks rm -fr ~"                    2 guard.sh '{"tool_input":{"command":"rm -fr ~"}}'
+check "blocks rm -rf \$HOME"               2 guard.sh '{"tool_input":{"command":"rm -rf $HOME"}}'
+check "blocks rm -rf quoted \$HOME"        2 guard.sh '{"tool_input":{"command":"rm -rf \"$HOME\""}}'
+check "blocks rm -rf \${HOME}/"            2 guard.sh '{"tool_input":{"command":"rm -rf ${HOME}/"}}'
+check "blocks rm -r -f /"                  2 guard.sh '{"tool_input":{"command":"rm -r -f /"}}'
+check "blocks rm --recursive --force ~"    2 guard.sh '{"tool_input":{"command":"rm --recursive --force ~"}}'
+check "blocks rm with the flags last"      2 guard.sh '{"tool_input":{"command":"rm / -rf"}}'
+check "blocks sudo rm -Rf /"               2 guard.sh '{"tool_input":{"command":"sudo rm -Rf /"}}'
+check "allows rm -fr of a scratch subdir"  0 guard.sh '{"tool_input":{"command":"rm -fr /tmp/claude-scratch/build"}}'
+check "allows rm -rf under \$HOME"         0 guard.sh '{"tool_input":{"command":"rm -rf $HOME/project/node_modules"}}'
+check "allows a non-recursive rm -f"       0 guard.sh '{"tool_input":{"command":"rm -f ~/notes.txt"}}'
+check "allows git rm -r --cached ."        0 guard.sh '{"tool_input":{"command":"git rm -r --cached ."}}'
+
 # KS-02 — a mainnet RPC endpoint, not the word "mainnet".
 check "allows prose mentioning mainnet"    0 guard.sh '{"tool_input":{"command":"git commit -m \"document the mainnet launch plan\""}}'
 check "allows reading a mainnet doc"       0 guard.sh '{"tool_input":{"command":"cat docs/mainnet-runbook.md"}}'
@@ -1052,6 +1080,14 @@ echo '{"tool_input":{"file_path":"/x/.env"}}' | (cd "$gl" && bash "$GL") >/dev/n
 if [ "$got" -eq 2 ]; then echo "  PASS  fallback blocks .env"; pass=$((pass+1)); else echo "  FAIL  fallback blocks .env (got $got)"; fail=$((fail+1)); fi
 echo '{"tool_input":{"command":"git push --force origin main"}}' | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
 if [ "$got" -eq 2 ]; then echo "  PASS  fallback blocks force-push"; pass=$((pass+1)); else echo "  FAIL  fallback blocks force-push (got $got)"; fail=$((fail+1)); fi
+for fpcmd in "git push origin main --force" "git push origin +main" "git push origin -f main" "git push origin main --force-with-lease"; do
+  printf '{"tool_input":{"command":"%s"}}' "$fpcmd" | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
+  if [ "$got" -eq 2 ]; then echo "  PASS  fallback blocks: $fpcmd"; pass=$((pass+1)); else echo "  FAIL  fallback blocks: $fpcmd (got $got)"; fail=$((fail+1)); fi
+done
+for okcmd in "git push origin main" "git push -u origin fix/ff-only"; do
+  printf '{"tool_input":{"command":"%s"}}' "$okcmd" | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
+  if [ "$got" -eq 0 ]; then echo "  PASS  fallback allows: $okcmd"; pass=$((pass+1)); else echo "  FAIL  fallback allows: $okcmd (got $got)"; fail=$((fail+1)); fi
+done
 echo '{"tool_input":{"command":"pnpm test"}}' | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
 if [ "$got" -eq 0 ]; then echo "  PASS  fallback allows normal command"; pass=$((pass+1)); else echo "  FAIL  fallback allows normal (got $got)"; fail=$((fail+1)); fi
 echo 'not json at all' | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
@@ -1271,6 +1307,43 @@ sleep 1   # mtimes are whole seconds: the edit must land after the marker's seco
 ok "a terminated run exits 143" 143 "$got"
 ok "a terminated run leaves the earlier marker as it was" "$before" "$(cat "$vm/.claude/.last-verify" 2>/dev/null)"
 dcp "and the edit before it still blocks" 2 "$vm" "$(stop_json "$vm")"
+# A change made after the pass that has no file to date (outside review, 2026-12).
+# done-check read `git status --porcelain` line by line and compared mtimes, so three
+# changes were skipped: a path with a space (git quotes it, and the quoted name is no
+# file), a staged rename (`old -> new` is no file, and `git mv` keeps the mtime), and
+# a deletion (nothing left to stat).
+gn=$(mktemp -d); mkrepo "$gn"
+( cd "$gn" && echo x > "my file.ts" && echo x > old.ts && echo x > gone.ts && git add -A && git commit -qm more )
+mark "$gn" -- true
+dcp "control: a wrapped pass clears done-check" 0 "$gn" "$(stop_json "$gn")"
+sleep 1   # mtimes are whole seconds: the edit must land after the marker's second
+( cd "$gn" && echo z >> "my file.ts" )
+dcp "an edit to a path with a space after the pass blocks" 2 "$gn" "$(stop_json "$gn")"
+mark "$gn" -- true
+dcp "control: a run after that edit clears it" 0 "$gn" "$(stop_json "$gn")"
+( cd "$gn" && git mv old.ts new.ts )
+dcp "a staged rename after the pass blocks" 2 "$gn" "$(stop_json "$gn")"
+mark "$gn" -- true
+dcp "control: a run after the rename clears it" 0 "$gn" "$(stop_json "$gn")"
+( cd "$gn" && rm gone.ts )
+dcp "a deletion after the pass blocks" 2 "$gn" "$(stop_json "$gn")"
+msg=$(stop_json "$gn" | (cd "$gn" && bash "$HOOKS/done-check.sh") 2>&1 >/dev/null)
+ok "the block names the removed file" yes "$(printf '%s' "$msg" | grep -qF 'gone.ts' && echo yes || echo no)"
+mark "$gn" -- true
+dcp "control: a run after the deletion clears it" 0 "$gn" "$(stop_json "$gn")"
+dcp "and it stays clear: a recorded removal does not block again" 0 "$gn" "$(stop_json "$gn")"
+# A marker from a writer that predates this (a project pinning an older kit, a vendored
+# wrapper) lists no removals. Blocking on it would loop: no re-run of that writer could
+# ever clear it. It is judged as before, by mtime alone.
+( cd "$gn" && git rm -q "my file.ts" && : > .claude/.last-verify )
+dcp "a marker that lists no removals is not held to them (no loop on an older writer)" 0 "$gn" "$(stop_json "$gn")"
+# The hook's own marker (verify-record.sh) lists them too.
+gh2=$(mktemp -d); mkrepo "$gh2"
+( cd "$gh2" && echo x > gone.ts && git add -A && git commit -qm more && rm gone.ts )
+printf '{"cwd":"%s","tool_input":{"command":"npm run verify"},"tool_response":{"interrupted":false}}' "$gh2" \
+  | (cd "$gh2" && bash "$HOOKS/verify-record.sh") >/dev/null 2>&1
+ok "verify-record's marker lists the removal it ran with" yes "$(grep -qFx 'gone=gone.ts' "$gh2/.claude/.last-verify" 2>/dev/null && echo yes || echo no)"
+
 vmc=$(mktemp -d); mkrepo "$vmc"
 ( cd "$vmc" && CI=true bash "$MARK" -- true ) >/dev/null 2>&1; got=$?
 ok "under CI the run passes and writes no marker" "0 no" "$got $(has_marker "$vmc")"

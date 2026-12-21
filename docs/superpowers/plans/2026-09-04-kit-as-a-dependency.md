@@ -55,7 +55,7 @@
 | `.github/workflows/consumer.yml` (new) | a bare runner installs the kit from a git ref and runs the scaffolded gate | 9 |
 | `CHANGELOG.md`, `.claude-plugin/plugin.json`, `package.json` | 2.2.0 | 10 |
 
-**roof-club** (`/Users/ian-ra/code-projects/RoofAdvisor/roof-club`, worktree `.worktrees/kit-as-dependency`)
+**roof-club** (`~/code-projects/RoofAdvisor/roof-club`, worktree `.worktrees/kit-as-dependency`)
 
 | File | Responsibility | Task |
 |---|---|---|
@@ -859,7 +859,7 @@ The `harnesses` job now runs twelve harnesses on a runner for the first time; a 
 - [ ] **Step 1: The worktree**
 
 ```bash
-cd /Users/ian-ra/code-projects/RoofAdvisor/roof-club
+cd ~/code-projects/RoofAdvisor/roof-club
 git fetch origin
 git worktree add .worktrees/kit-as-dependency -b feat/kit-as-dependency origin/main
 cd .worktrees/kit-as-dependency
@@ -1745,7 +1745,7 @@ Expected: `fast-forward`; `main-verify success`, `gates success` and `consumer s
 - [ ] **Step 4: roof-club lands on the tag**
 
 ```bash
-cd /Users/ian-ra/code-projects/RoofAdvisor/roof-club/.worktrees/kit-as-dependency
+cd ~/code-projects/RoofAdvisor/roof-club/.worktrees/kit-as-dependency
 sed -i.bak 's|"@roofadvisor/dev-kit": "github:roofadvisor/dev-kit#[0-9a-f]\{40\}"|"@roofadvisor/dev-kit": "github:roofadvisor/dev-kit#v2.2.0"|' package.json && rm package.json.bak
 grep -F '"@roofadvisor/dev-kit": "github:roofadvisor/dev-kit#v2.2.0"' package.json
 npm install --no-audit --no-fund
@@ -1766,7 +1766,7 @@ Read the review with the `original_commit_id` query from roof-club's CLAUDE.md; 
 
 ```bash
 gh pr merge "$N" --squash --subject "feat: the kit is a devDependency — gates run from node_modules (#$N)"
-cd /Users/ian-ra/code-projects/RoofAdvisor/roof-club
+cd ~/code-projects/RoofAdvisor/roof-club
 git worktree remove .worktrees/kit-as-dependency
 git branch -D feat/kit-as-dependency
 ```

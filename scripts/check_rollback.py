@@ -11,6 +11,14 @@ has seen fail. This checks two things:
      "revert the commit" when a migration ran.
 
 Exit 1 on failure. Wire into the PR gate.
+
+The PR body comes from PR_BODY (CI sets it from the pull request), or from the file
+PR_BODY_FILE names: the drafted body, checked before the pull request exists
+(scripts/pr_preflight.sh). Until 2.6.1 the body check ran only on a non-empty PR_BODY,
+so it could not fail anywhere but CI, after the push: 9 of the 10 failed `gates` runs
+on dev-kit whose logs survived to 2026-12-20 were this check. The same condition let
+a pull request with an empty body pass. Now a body that was given and is empty fails,
+and a run given no body at all says the section went unchecked.
 """
 import os
 import re
@@ -35,7 +43,14 @@ def changed_files(base_ref):
 
 def main():
     base_ref = os.environ.get("BASE_REF", "origin/main")
-    body = os.environ.get("PR_BODY", "")
+    body = os.environ.get("PR_BODY")
+    body_file = os.environ.get("PR_BODY_FILE")
+    if body is None and body_file:
+        try:
+            body = open(body_file, errors="ignore").read()
+        except OSError as e:
+            print(f"ROLLBACK CHECK FAILED\n\n  cannot read PR_BODY_FILE {body_file}: {e}")
+            return 1
     files = changed_files(base_ref)
     migrations = [f for f in files if any(h in f for h in MIGRATION_HINTS)]
 
@@ -59,7 +74,7 @@ def main():
                 f"{m}: no down-path and no explicit irreversible declaration (D-05)."
             )
 
-    if body:
+    if body is not None:
         section = re.search(r"##\s*Rollback\s*(.+?)(?=\n##|\Z)", body, re.S | re.I)
         if not section or not section.group(1).strip():
             failures.append("PR body has no Rollback section (O-02).")
@@ -77,6 +92,9 @@ def main():
             print(f"  {f}")
         return 1
 
+    if body is None:
+        print("NOT CHECKED: no PR body given (PR_BODY or PR_BODY_FILE), so the Rollback "
+              "section was not looked at. Check the drafted body with scripts/pr_preflight.sh.")
     print(f"Rollback check passed ({len(migrations)} migration(s) in diff).")
     return 0
 

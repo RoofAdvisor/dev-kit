@@ -74,6 +74,19 @@ done
 # could report clean here and fail in gates.yml on the same commit). Only when
 # BASE_REF is genuinely absent — no base to diff against — do we skip, and the
 # skip is printed rather than silent.
+#
+# 2.6.1: on a branch that is ahead of origin's default branch, that branch IS the
+# base CI will use, so it is taken as BASE_REF when the caller exported none. Before,
+# both gates ran only in CI and could fail only after the push. Not when HEAD has
+# nothing ahead of it (a main checkout, main-verify.yml): check_commits fails loud on
+# an empty range, by design.
+if [ -z "${BASE_REF:-}" ]; then
+  guess=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || guess=origin/main
+  if git rev-parse --verify -q "$guess^{commit}" >/dev/null 2>&1 \
+     && [ "$(git rev-list --count "$guess..HEAD" 2>/dev/null || echo 0)" -gt 0 ]; then
+    BASE_REF=$guess; export BASE_REF
+  fi
+fi
 if [ -n "${BASE_REF:-}" ]; then
   section "base-ref gates (BASE_REF=$BASE_REF)"
   for g in check_commits check_test_count; do
@@ -85,9 +98,16 @@ if [ -n "${BASE_REF:-}" ]; then
     fi
   done
 else
-  section "skipped locally (need BASE_REF — CI runs these)"
+  section "skipped locally (no base to compare with — CI runs these)"
   printf '  %-24s %s\n' "check_commits" "C-06"
   printf '  %-24s %s\n' "check_test_count" "C-08"
+fi
+
+# check_rollback's migration half ran above. Its PR-body half needs the body, which
+# only exists once it is drafted: say so here, or "clean" above reads as checked.
+if [ -z "${PR_BODY+x}" ] && [ -z "${PR_BODY_FILE:-}" ]; then
+  section "not checked here (needs the drafted PR body)"
+  printf '  %-24s %s\n' "check_rollback" "O-02 O-03 — bash scripts/pr_preflight.sh <pr-body-file>"
 fi
 
 # Design gate — only when the project carries design rules. verify.sh is named

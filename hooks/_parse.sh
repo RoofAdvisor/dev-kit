@@ -426,3 +426,73 @@ log_deny() {
     >> "$root/.claude/.enforcement-log" 2>/dev/null || true
   return 0
 }
+
+# hook_force_or_wipe <command> — prints C-02 for a forced push, C-09 for a
+# recursive delete of root or home, nothing otherwise.
+#
+# The command is read as words, not as one string. The patterns this replaces
+# were literal — a forced push only as `push` directly followed by the flag, a
+# wipe only as `rm -rf` directly followed by `/` or `~` — so the flag after the
+# refspec, a `+refspec`, `-fr`, split flags, and $HOME all passed (outside
+# review, 2026-12). Each `&&`, `||`, `;`, `|` segment is judged alone, so a
+# `-f` belonging to a later command is not read as the push's flag. Quotes are
+# dropped first: `bash -c "…"` and "$HOME" hide nothing.
+hook_force_or_wipe() {
+  local seps seg w base pushed removing recursive wipe
+  local -a words
+  seps=${1//&&/$'\n'}; seps=${seps//||/$'\n'}
+  seps=${seps//;/$'\n'}; seps=${seps//|/$'\n'}
+  seps=${seps//[\"\'\\]/}
+  seps=${seps//[\`()]/ }
+  while IFS= read -r seg; do
+    pushed=""; removing=""; recursive=""; wipe=""
+    read -ra words <<< "$seg"
+    for w in ${words[@]+"${words[@]}"}; do
+      if [ -n "$pushed" ]; then
+        case "$w" in
+          --force|--force-with-lease|--force-with-lease=*|--force-if-includes|+?*)
+              echo "C-02"; return 0 ;;
+        esac
+        # A short-flag cluster holding f: -f, -uf, -fu. Never a long flag
+        # (--follow-tags) and never a branch name (fix/ff-only has no dash).
+        [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && { echo "C-02"; return 0; }
+      fi
+      if [ -n "$removing" ]; then
+        case "$w" in
+          --no-preserve-root) echo "C-09"; return 0 ;;
+          --recursive)        recursive=1 ;;
+          --*)                ;;
+          -*)                 case "$w" in *[rR]*) recursive=1 ;; esac ;;
+          /|"/*"|/.|"~"|"~/"|"~/*"|'$HOME'|'$HOME/'|'$HOME/*'|'${HOME}'|'${HOME}/'|'${HOME}/*')
+                              wipe=1 ;;
+        esac
+      fi
+      base=${w##*/}
+      [ "$w" = "push" ] && pushed=1
+      [ "$base" = "rm" ] && removing=1
+    done
+    # Judged at the end of the segment: `rm / -rf` puts the flags last.
+    [ -n "$wipe" ] && [ -n "$recursive" ] && { echo "C-09"; return 0; }
+  done <<< "$seps"
+  return 0
+}
+
+# hook_gone_paths <root> — one path per line: every tracked file git reports removed,
+# and the old name of every rename. These changes leave no file to date, so done-check
+# cannot judge them by mtime; the marker lists the ones a verify ran with (`gone=`), and
+# a removal the marker does not list was made after that verify. Read NUL-delimited
+# (-z): a rename comes as `XY new\0old\0`, and no path is quoted.
+# scripts/dev-kit-verify-mark.sh carries its own copy; keep the two alike.
+hook_gone_paths() {
+  local e xy old
+  git -C "$1" status --porcelain -z --untracked-files=no 2>/dev/null \
+    | while IFS= read -r -d '' e; do
+        xy=${e:0:2}
+        case "$xy" in
+          (R?|?R) IFS= read -r -d '' old || old=""; [ -n "$old" ] && printf '%s\n' "$old" ;;
+          (C?|?C) IFS= read -r -d '' old || true ;;
+        esac
+        case "$xy" in (*D*) printf '%s\n' "${e:3}" ;; esac
+      done
+  return 0
+}

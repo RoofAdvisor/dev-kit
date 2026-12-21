@@ -79,7 +79,7 @@ Expected: both lines show `roofadvisor/dev-kit.git`. GitHub preserves a redirect
 - [ ] **Step 2: Copy the f4d-kit tree in, excluding its manifest and git metadata**
 
 ```bash
-F4D=/Users/ian-ra/code-projects/f4d/f4d-dev-env-configurator
+F4D=~/code-projects/f4d/f4d-dev-env-configurator
 rsync -a --exclude '.git' --exclude '.claude-plugin' --exclude 'docs/superpowers' \
   "$F4D"/{hooks,scripts,templates,tests,agents,skills,docs} .
 ls hooks/ scripts/ templates/rules/ | head -20
@@ -310,7 +310,7 @@ Task 1; `.github/` was not. Three tracked files are absent, so the merged plugin
 currently has **no CI at all**:
 
 ```bash
-F4D=/Users/ian-ra/code-projects/f4d/f4d-dev-env-configurator
+F4D=~/code-projects/f4d/f4d-dev-env-configurator
 rsync -a "$F4D/.github" .
 git add .github && ls .github/workflows/
 ```

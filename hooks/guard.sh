@@ -346,10 +346,16 @@ case "$scrubbed" in
   # Root and home themselves — terminal, or with a following argument or glob.
   # `rm -rf /` as a bare substring also denies `rm -rf /tmp/scratch`, which is
   # exactly where a session is told to put its scratch work.
-  *"rm -rf /"|*"rm -rf ~"|*"rm -rf ~/"|*"rm -rf /"[[:space:]]*|*"rm -rf ~"[[:space:]]*|*"rm -rf /*"*|*"rm -rf ~/*"*|*":(){"*)
+  # Read word by word, wherever the flags sit: hook_force_or_wipe below.
+  *":(){"*)
       deny "C-09" "destructive command." ;;
-  *"git push --force"*|*"push -f "*|*"push -f")
-      deny "C-02" "force-push is human-only." ;;
+esac
+
+# A forced push, and a recursive delete of root or home, in any word order
+# (hooks/_parse.sh has the reading and why the literal patterns were replaced).
+case "$(hook_force_or_wipe "$scrubbed")" in
+  C-02) deny "C-02" "force-push is human-only." ;;
+  C-09) deny "C-09" "destructive command." ;;
 esac
 
 # C-11 — an npm install whose node_modules is a link.

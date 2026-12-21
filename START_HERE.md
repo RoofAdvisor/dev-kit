@@ -3,6 +3,24 @@
 This repo is **dev-kit**: the reusable development and code product management
 framework. It is a Claude Code plugin, installed into every other project repo.
 
+## Before you open Claude Code here
+
+This repo turns its own hooks on for every Claude Code session started in it, with no
+install step: `.claude/settings.json` wires them and `.claude/.framework-state.json`
+opts the repo in. In a session here they will:
+
+- **block commands** before they run (`hooks/guard.sh`): reading secret or key files,
+  a forced push, a recursive delete of root or home, a mainnet RPC call;
+- **refuse a new file that looks like a variant of an existing one** (`reportV2.ts`
+  beside `report.ts`) until the existing one is named (`hooks/rule-zero.sh`);
+- **stop the session from ending** while source has changed since the last passing
+  `bash scripts/verify.sh` (`hooks/done-check.sh`);
+- **write local logs** under `.claude/` (`.session-log`, `.enforcement-log`). Nothing
+  is sent anywhere.
+
+They affect Claude Code sessions only, not your own shell or git. To work without
+them, start Claude Code from a copy that leaves out those two files.
+
 ## First five minutes
 
 ```bash
