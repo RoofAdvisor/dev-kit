@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stop hook — refuses a silent "done" on a session that changed code but never
-# ran the test suite.
+# ran the test suite. "Changed" is what is uncommitted in the tree AND what the session
+# committed there since it started (2.7.2).
 #
 # Uses `git status --porcelain`, not `git diff HEAD`. The latter returns nothing
 # in a repo with no commits, and misses untracked files entirely — so a brand new
@@ -88,6 +89,25 @@ status=$(git -C "$root" status --porcelain -z --untracked-files=all 2>/dev/null 
 # Removals and old names of renames: changes with no file left to date.
 gone=$(hook_gone_paths "$root" | grep -Ev '^(docs|\.github|\.claude)/')
 status=$(printf '%s\n%s\n' "$status" "$gone" | grep -v '^$' | sort -u)
+
+# What this session COMMITTED in this tree (2.7.2). `git status` shows only what is
+# still uncommitted, so a session that committed before it stopped had a clean tree and
+# was never asked: in GHL-MCP on 2026-12-17..19, 21 sessions and no recorded pass. The
+# session's first hook call here noted the commit it started from
+# (hook_session_base_note); every path that differs between that commit and HEAD is
+# judged with the uncommitted ones, by the same filters and the same clock. A file's
+# mtime is when it was last written, not when it was committed, so content verified and
+# then committed needs no second run. With no note (no session_id in the payload, a
+# session older than this hook) only the working tree is judged, as before.
+session_base=$(hook_session_base "$input")
+committed_gone=""
+if [ -n "$session_base" ]; then
+  committed=$(git -C "$root" -c core.quotepath=off diff --name-only --no-renames "$session_base" HEAD 2>/dev/null \
+    | grep -Ev '^(docs|\.github|\.claude)/')
+  committed_gone=$(git -C "$root" -c core.quotepath=off diff --name-only --no-renames --diff-filter=D "$session_base" HEAD 2>/dev/null \
+    | grep -Ev '^(docs|\.github|\.claude)/')
+  status=$(printf '%s\n%s\n' "$status" "$committed" | grep -v '^$' | sort -u)
+fi
 changed=$(
   {
     printf '%s\n' "$status" \
@@ -180,6 +200,34 @@ if [ "$newest" -gt "$mtime" ]; then
     echo "$outside"
   } >&2
   exit 2
+fi
+
+# A removal this session COMMITTED after the verify (2.7.2). It is in neither `git status`
+# nor on disk. If the marker lists it, the verify ran with it already gone. Otherwise
+# the commit that removed it is dated: later than the marker, and no verify saw it.
+# Dated by the commit, so a re-run always clears it, whichever writer made the marker.
+if [ -n "$committed_gone" ]; then
+  late=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    printf '%s\n' "$changed" | grep -Fxq -- "$f" || continue
+    [ -e "$root/$f" ] && continue
+    grep -Fxq -- "gone=$f" "$marker" 2>/dev/null && continue
+    ct=$(git -C "$root" log -1 --format=%ct "$session_base..HEAD" -- "$f" 2>/dev/null)
+    case "$ct" in ''|*[!0-9]*) ct=0 ;; esac
+    [ "$ct" -gt "$mtime" ] && late="$late  $f"$'\n'
+  done <<< "$committed_gone"
+  if [ -n "$late" ]; then
+    {
+      echo "Source removed in a commit made after the last verify run:"
+      printf '%s' "$late" | head -5
+      echo "Re-run verify before claiming done."
+      echo "$run_what"
+      echo "$counts"
+      echo "$outside"
+    } >&2
+    exit 2
+  fi
 fi
 
 # A removal or a rename made after the verify. Nothing is left to date, so the marker

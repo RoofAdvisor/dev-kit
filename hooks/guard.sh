@@ -26,6 +26,11 @@ if [ -z "$cmd" ] && [ -n "$input" ]; then
 fi
 [ -z "$cmd" ] && exit 0
 
+# A session that moves into another tree fires no SessionStart there. Its first command
+# does reach this hook, before it can commit anything: note where it starts (2.7.2;
+# hooks/_parse.sh hook_session_base_note). Commands only: a read or an edit moves no HEAD.
+[ -z "$via_path" ] && hook_session_base_note "$input"
+
 # deny <rule-id> <message> [arm]. If a deny ever needs the id UNREGISTERED, that
 # is a registry-honesty gap: give the rule a row (IDs are permanent, A9) before
 # shipping the deny — the fire report flags UNREGISTERED loudly for a reason.

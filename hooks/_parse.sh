@@ -540,3 +540,56 @@ hook_gone_paths() {
       done
   return 0
 }
+
+# Where a session started in a tree, so done-check can judge what it COMMITTED there
+# (2.7.2). done-check read `git status` alone: a session that committed before it
+# stopped had a clean tree and was never asked for a verify. In GHL-MCP on
+# 2026-12-17..19 that was 21 session starts with no recorded pass, and 18 pull-request
+# runs that failed on something a laptop reproduces.
+#
+# hook_session_base_note <payload> — notes HEAD for this session in this tree, once.
+# Called by session-context.sh, and by guard.sh on a session's commands, because a
+# session that starts in one checkout and moves into a worktree fires no SessionStart
+# there. The first note stands: SessionStart fires again on resume and compact, and by
+# then HEAD holds the session's own commits.
+#
+# The note is in the tree's own git dir (a linked worktree has its own), never in the
+# working tree: an untracked file there would show in `git status` and change what a
+# content-addressed check sees (GHL-MCP's pre-push hook hashes the working tree).
+# No session_id in the payload, or no git dir: nothing is noted, and done-check judges
+# the working tree alone, as it did before.
+HOOK_EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+hook_session_base_file() {
+  local gd; gd=$(git rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  printf '%s/dev-kit-session-base' "$gd"
+}
+hook_session_base_note() {
+  local d sid f head
+  sid=$(hook_top_field "$1" session_id); [ -n "$sid" ] || return 0
+  d=$(hook_top_field "$1" cwd)
+  { [ -n "$d" ] && [ -d "$d" ]; } || d=.
+  f=$(cd "$d" 2>/dev/null && hook_session_base_file) || return 0
+  if [ -f "$f" ] && awk -F'\t' -v s="$sid" '$1 == s { found = 1 } END { exit !found }' "$f" 2>/dev/null; then
+    return 0
+  fi
+  # A repository with no commit yet starts from the empty tree.
+  head=$(git -C "$d" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || head=$HOOK_EMPTY_TREE
+  printf '%s\t%s\t%s\n' "$sid" "$head" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$f" 2>/dev/null || return 0
+  # Newest 200 sessions; an older one is no longer running.
+  if [ "$(wc -l < "$f" 2>/dev/null | tr -d ' ')" -gt 200 ] 2>/dev/null; then
+    tail -200 "$f" > "$f.tmp.$$" 2>/dev/null && mv -f "$f.tmp.$$" "$f" 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+  fi
+  return 0
+}
+# hook_session_base <payload> — the commit (or empty tree) this session started from in
+# the CURRENT tree, or nothing when none was noted or the object is gone.
+hook_session_base() {
+  local sid f base
+  sid=$(hook_top_field "$1" session_id); [ -n "$sid" ] || return 0
+  f=$(hook_session_base_file) || return 0
+  [ -f "$f" ] || return 0
+  base=$(awk -F'\t' -v s="$sid" '$1 == s { print $2; exit }' "$f" 2>/dev/null)
+  [ -n "$base" ] || return 0
+  git cat-file -e "$base" 2>/dev/null || return 0
+  printf '%s' "$base"
+}
