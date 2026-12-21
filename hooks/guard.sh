@@ -354,7 +354,15 @@ esac
 # A forced push, and a recursive delete of root or home, in any word order
 # (hooks/_parse.sh has the reading and why the literal patterns were replaced).
 case "$(hook_force_or_wipe "$scrubbed")" in
-  C-02) deny "C-02" "force-push is human-only." ;;
+  C-02) deny "C-02" "force-push is human-only. A --force-with-lease push of a branch other than main or master is allowed." ;;
+  "C-02?")
+      # A lease push that names no refspec moves the branch checked out. One that
+      # cannot be named (detached, not a repository) is denied: cannot tell is not a pass.
+      lease_branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) || lease_branch=""
+      case "$lease_branch" in
+        main|master) deny "C-02" "a lease push from a checkout of $lease_branch would force $lease_branch; that is human-only." ;;
+        "")          deny "C-02" "a lease push that names no branch, from a checkout whose branch cannot be read. Name the branch: git push --force-with-lease origin <branch>." ;;
+      esac ;;
   C-09) deny "C-09" "destructive command." ;;
 esac
 

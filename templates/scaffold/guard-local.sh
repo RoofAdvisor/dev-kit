@@ -39,26 +39,50 @@ case "$cmd" in
     exit 2 ;;
 esac
 
-# C-02, read word by word: the flag wherever it sits after `push`, a `+refspec`,
-# or a short-flag cluster holding f. A literal pattern caught the flag only when
-# it came straight after `push` (outside review, 2026-12). Self-contained on
-# purpose; the plugin's own guard has the same reading in hooks/_parse.sh.
+# C-02, read word by word: a bare force (--force, -f, a short-flag cluster holding f, a
+# `+refspec`) wherever it sits after `push`. A literal pattern caught the flag only
+# when it came straight after `push` (outside review, 2026-12). A lease is not a bare
+# force (2.7.1): --force-with-lease is allowed unless a refspec it names lands on main
+# or master, or it names none and the checkout is on main or master (or the branch
+# cannot be read). Self-contained on purpose; the plugin's own guard has the same
+# reading in hooks/_parse.sh.
+block_c02() {
+  echo "BLOCKED by guard-local [C-02]: $1 (fallback guard — plugin may be absent)." >&2
+  exit 2
+}
 seps=${cmd//&&/$'\n'}; seps=${seps//||/$'\n'}; seps=${seps//;/$'\n'}; seps=${seps//|/$'\n'}
 seps=${seps//[\"\'\\]/}; seps=${seps//[\`()]/ }
 while IFS= read -r seg; do
-  pushed=""
+  pushed=""; lease=""; tomain=""; npos=0; skipval=""
   read -ra words <<< "$seg"
   for w in ${words[@]+"${words[@]}"}; do
     if [ -n "$pushed" ]; then
-      forced=""
-      case "$w" in --force|--force-with-lease|--force-with-lease=*|--force-if-includes|+?*) forced=1 ;; esac
-      [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && forced=1
-      if [ -n "$forced" ]; then
-        echo "BLOCKED by guard-local [C-02]: force-push is human-only (fallback guard — plugin may be absent)." >&2
-        exit 2
+      if [ -n "$skipval" ]; then
+        skipval=""
+      else
+        case "$w" in
+          --force|+?*) block_c02 "force-push is human-only" ;;
+          --force-with-lease|--force-with-lease=*|--force-if-includes) lease=1 ;;
+          -o|--push-option|--repo|--receive-pack|--exec) skipval=1 ;;
+          -*) [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && block_c02 "force-push is human-only" ;;
+          *)  npos=$((npos + 1))
+              if [ "$npos" -ge 2 ]; then
+                dest=${w##*:}; dest=${dest#refs/heads/}
+                case "$dest" in main|master) tomain=1 ;; esac
+              fi ;;
+        esac
       fi
     fi
     [ "$w" = "push" ] && pushed=1
   done
+  if [ -n "$lease" ]; then
+    [ -n "$tomain" ] && block_c02 "a lease push onto main or master is human-only"
+    if [ "$npos" -lt 2 ]; then
+      lease_branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) || lease_branch=""
+      case "$lease_branch" in
+        main|master|"") block_c02 "a lease push that names no branch, from a checkout of main or master or one whose branch cannot be read, is human-only" ;;
+      esac
+    fi
+  fi
 done <<< "$seps"
 exit 0

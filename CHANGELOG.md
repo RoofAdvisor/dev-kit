@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.7.1 — a lease is not a bare force, and the test count survives a binary fixture
+
+Two things found upgrading roof-club and GHL-MCP to 2.7.0.
+
+- **`--force-with-lease` is allowed again when it cannot reach `main` or `master`.** 2.7.0
+  read a forced push word by word and denied the lease at every position; before it, the
+  lease was denied only straight after `push`. GHL-MCP's owner ruling of 2026-08-17 allows
+  a lease for stacked-PR rebases: it refuses to move a ref someone else advanced. Now, in
+  `guard.sh` and the fallback `guard-local.sh`:
+  - a bare force (`--force`, `-f`, a `-uf` cluster, a `+refspec`) is denied wherever it
+    sits, beside a lease or not;
+  - a lease is denied when a refspec it names lands on `main` or `master`
+    (`main`, `HEAD:main`, `x:refs/heads/main`);
+  - a lease that names no refspec moves the branch checked out, so it is denied from a
+    checkout of `main` or `master`, and from one whose branch cannot be read;
+  - the value of `-o`, `--push-option`, `--repo`, `--receive-pack` and `--exec` is not
+    read as a remote or a refspec.
+- **`check_test_count.py` no longer crashes on a file under `tests/` that is not UTF-8.**
+  The count at the base ref decoded `git show` strictly, so one binary fixture failed the
+  gate with a traceback, and `pr_preflight.sh` with it, in both repos. It now reads the
+  file as the worktree count already did.
+
 ## 2.7.0 — the gates that failed only in CI run before the push, and an outside review's findings
 
 An outside review of 2.6.0 (2026-12) listed ten findings; all were checked against the
