@@ -101,6 +101,26 @@ the working entries. `guard-local.sh` is the one hook that belongs here: it is
 copied *into* the project (step 5), so a relative path is correct and is what
 makes it survive the plugin being absent entirely.
 
+## The pre-push hook
+
+`.githooks/pre-push`, copied from `${CLAUDE_PLUGIN_ROOT}/templates/scaffold/githooks/pre-push`
+and made executable, with `git config core.hooksPath .githooks` set once for the
+repository. It is a git hook, not a Claude hook: it fires on every `git push`, whoever
+runs it.
+
+A branch is pushed only when a verify passed on exactly the content being pushed. The
+Stop hook asks a session whether it verified; this asks the push. The file only finds
+and runs the kit's `scripts/dev-kit-verified-tree.sh` (from
+`node_modules/@roofadvisor/dev-kit/scripts/`, or a copy under the project's own
+`scripts/`), which compares the pushed commit's git tree id with the ones a passing
+verify recorded. It runs no test.
+
+- A pass is recorded by `scripts/dev-kit-verify-mark.sh` (wrap the project's verify
+  command in it) and by a verify run through Claude's Bash tool.
+- Not judged: deleting a branch, a tag, and the default branch, which the ruleset guards.
+- `git push --no-verify` skips it. CI still gates the merge.
+- With the kit's script missing the hook refuses and says to run `npm ci`.
+
 ## CLAUDE.md assembly
 
 From `${CLAUDE_PLUGIN_ROOT}/templates/scaffold/CLAUDE.md.tmpl`. Fill every `{{TOKEN}}`. Leave no placeholder behind.

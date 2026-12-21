@@ -467,6 +467,21 @@ sc_out=$(cd "$tmp" && bash "$HOOKS/session-context.sh" 2>&1)
 if printf '%s' "$sc_out" | grep -q "PROJECT RULES"; then
   echo "  PASS  emits rules banner"; pass=$((pass+1))
 else echo "  FAIL  emits rules banner"; fail=$((fail+1)); fi
+# 2.8.0: the banner carries the link to the skills-and-process page, so a session can
+# hand it over when asked what to run. DEV_KIT_REFERENCE_URL replaces it; set empty, it
+# drops the line (an organisation with no access to the page should not be sent to it).
+sc_ref=$(cd "$tmp" && env -u DEV_KIT_REFERENCE_URL bash "$HOOKS/session-context.sh" 2>&1)
+if printf '%s' "$sc_ref" | grep -q "^Skills, commands and the usual order of work: https://claude.ai/artifact/"; then
+  echo "  PASS  the banner links the skills-and-process page"; pass=$((pass+1))
+else echo "  FAIL  the banner links the skills-and-process page"; fail=$((fail+1)); fi
+sc_ref=$(cd "$tmp" && DEV_KIT_REFERENCE_URL=https://example.test/ref bash "$HOOKS/session-context.sh" 2>&1)
+if printf '%s' "$sc_ref" | grep -q "order of work: https://example.test/ref$"; then
+  echo "  PASS  DEV_KIT_REFERENCE_URL replaces the link"; pass=$((pass+1))
+else echo "  FAIL  DEV_KIT_REFERENCE_URL replaces the link"; fail=$((fail+1)); fi
+sc_ref=$(cd "$tmp" && DEV_KIT_REFERENCE_URL= bash "$HOOKS/session-context.sh" 2>&1)
+if printf '%s' "$sc_ref" | grep -q "order of work"; then
+  echo "  FAIL  an empty DEV_KIT_REFERENCE_URL drops the line"; fail=$((fail+1))
+else echo "  PASS  an empty DEV_KIT_REFERENCE_URL drops the line"; pass=$((pass+1)); fi
 
 mkdir -p "$tmp/sub/deep"
 sub_out=$(cd "$tmp/sub/deep" && bash "$HOOKS/session-context.sh" 2>&1)
@@ -1504,6 +1519,81 @@ mark "$pe" -- true
 sleep 1
 ( cd "$pe" && git rm -q gone.ts && git commit -qm "refactor: drop gone" )
 dcp "and a deletion committed there after the pass is dated, not crashed on" 2 "$pe" "$(stop_json "$pe")"
+
+# The pre-push check (2.8.0): a branch is pushed only when a verify passed on exactly
+# the content pushed. The Stop hook asks a session; this asks the push, whoever makes
+# it and whenever. Built first in GHL-MCP (2026-12-20), where all 18 failed pull-request
+# runs of three days were failures a laptop reproduces. Content, not time: the verify
+# records the git tree id it passed on; a commit made after it, or an amended message,
+# changes no tree and needs no second run, and one changed byte does.
+VT="$KIT/scripts/dev-kit-verified-tree.sh"
+vup=$(mktemp -d); ( cd "$vup" && git init -q --bare -b main )
+vseed=$(mktemp -d); ( cd "$vseed" && git init -q -b main && git config user.email t@t && git config user.name t && echo x > a.ts && printf '.claude/.last-verify\n' > .gitignore && git add -A && git commit -qm init && git remote add origin "$vup" && git push -q origin main )
+vt=$(mktemp -d); git clone -q "$vup" "$vt"; ( cd "$vt" && git config user.email t@t && git config user.name t && git checkout -q -b feat/x ); mkstate "$vt"
+( cd "$vt" && git add -A && git commit -qm "chore: opt in" )   # the opt-in marker is part of the branch
+prepush() { # dir ref -> exit status of the check for a push of <ref> to origin
+  ( cd "$1" && sha=$(git rev-parse "$2") && printf 'refs/heads/%s %s refs/heads/%s %s\n' "$2" "$sha" "$2" 0000000000000000000000000000000000000000 \
+      | env -u CI bash "$VT" pre-push origin "$vup" ) >/dev/null 2>&1
+}
+( cd "$vt" && echo y >> a.ts && git commit -qam "feat: change" )
+prepush "$vt" feat/x; ok "a push no verify has passed on is refused" 1 $?
+msg=$( cd "$vt" && sha=$(git rev-parse feat/x) && printf 'refs/heads/feat/x %s refs/heads/feat/x %s\n' "$sha" 0000000000000000000000000000000000000000 | env -u CI bash "$VT" pre-push origin "$vup" 2>&1 )
+ok "the refusal says what to run" yes "$(printf '%s' "$msg" | grep -qi 'verify' && echo yes || echo no)"
+mark "$vt" -- true
+prepush "$vt" feat/x; ok "after a wrapped verify of this content the push passes" 0 $?
+( cd "$vt" && git commit -q --amend -m "feat: change, reworded" )
+prepush "$vt" feat/x; ok "an amended message changes no content: still passes" 0 $?
+( cd "$vt" && echo z >> a.ts && git commit -qam "feat: one more byte" )
+prepush "$vt" feat/x; ok "one changed byte needs a new verify" 1 $?
+# Verify the working tree, THEN commit it: the commit carries exactly what was verified.
+( cd "$vt" && echo w >> a.ts ); mark "$vt" -- true
+( cd "$vt" && git commit -qam "feat: commit what was verified" )
+prepush "$vt" feat/x; ok "content verified uncommitted, then committed, passes" 0 $?
+# A file edited while the verify ran was not checked by it.
+( cd "$vt" && echo v >> a.ts && git commit -qam "feat: before a long run" )
+( cd "$vt" && env -u CI bash "$MARK" -- sh -c 'echo late >> a.ts' ) >/dev/null 2>&1
+( cd "$vt" && git commit -qam "feat: the edit made during the run" )
+prepush "$vt" feat/x; ok "a pass during which a file changed is not recorded for a push" 1 $?
+mark "$vt" -- true
+# A failed verify records nothing.
+( cd "$vt" && echo f >> a.ts && git commit -qam "feat: will fail verify" )
+mark "$vt" -- false
+prepush "$vt" feat/x; ok "a failed verify records nothing" 1 $?
+mark "$vt" -- true
+# The verify the Stop hook records (run through the Bash tool, no wrapper) counts too.
+( cd "$vt" && echo h >> a.ts && git commit -qam "feat: verified through the hook" )
+printf '{"cwd":"%s","tool_input":{"command":"npm run verify"},"tool_response":{"interrupted":false}}' "$vt" \
+  | (cd "$vt" && env -u CI DEV_KIT_WRAPPER_FRESH_SECONDS=-1 bash "$HOOKS/verify-record.sh") >/dev/null 2>&1   # -1: the wrapper's marker from a moment ago is not "fresh"
+prepush "$vt" feat/x; ok "a verify the hook recorded counts for the push" 0 $?
+# What the check does not judge.
+( cd "$vt" && printf 'refs/heads/feat/x 0000000000000000000000000000000000000000 refs/heads/feat/x %s\n' "$(git rev-parse feat/x)" | env -u CI bash "$VT" pre-push origin "$vup" ) >/dev/null 2>&1
+ok "deleting a remote branch is not judged" 0 $?
+( cd "$vt" && printf 'refs/tags/v1 %s refs/tags/v1 0000000000000000000000000000000000000000\n' "$(git rev-parse feat/x)" | env -u CI bash "$VT" pre-push origin "$vup" ) >/dev/null 2>&1
+ok "a tag is not judged" 0 $?
+( cd "$vt" && git checkout -q main && echo m >> a.ts && git commit -qam "feat: on main" )
+prepush "$vt" main; ok "the default branch is left to its ruleset" 0 $?
+( cd "$vt" && git checkout -q -b feat/empty origin/main )
+out=$( cd "$vt" && sha=$(git rev-parse feat/empty) && printf 'refs/heads/feat/empty %s refs/heads/feat/empty %s\n' "$sha" 0000000000000000000000000000000000000000 | env -u CI bash "$VT" pre-push origin "$vup" 2>&1 ); rc=$?
+ok "a branch that changes nothing is let through" 0 $rc
+ok "and says nothing was checked, not that it passed" yes "$(printf '%s' "$out" | grep -qi 'nothing was checked' && echo yes || echo no)"
+# The kit's own runtime files are not content: a repo that never ignored the marker still matches.
+vt2=$(mktemp -d); git clone -q "$vup" "$vt2"; ( cd "$vt2" && git config user.email t@t && git config user.name t && git checkout -q -b feat/y && : > .gitignore && git commit -qam "chore: ignore nothing" ); mkstate "$vt2"
+( cd "$vt2" && git add -A && git commit -qm "chore: opt in" && echo y >> a.ts && git commit -qam "feat: change" )
+mark "$vt2" -- true
+ok "control: the marker is an untracked, unignored file here" yes "$(cd "$vt2" && git status --porcelain | grep -q 'last-verify' && echo yes || echo no)"
+prepush "$vt2" feat/y; ok "the kit's own marker in the tree does not break the match" 0 $?
+# The scaffolded hook finds the script, and refuses loudly when it cannot.
+PH="$KIT/templates/scaffold/githooks/pre-push"
+vt3=$(mktemp -d); git clone -q "$vup" "$vt3"; ( cd "$vt3" && git config user.email t@t && git config user.name t && git checkout -q -b feat/z && echo y >> a.ts && git commit -qam "feat: change" )
+( cd "$vt3" && sha=$(git rev-parse feat/z) && printf 'refs/heads/feat/z %s refs/heads/feat/z %s\n' "$sha" 0000000000000000000000000000000000000000 | sh "$PH" origin "$vup" ) >/dev/null 2>&1
+ok "the scaffolded hook refuses when the kit's script is not installed" 1 $?
+mkdir -p "$vt3/node_modules/@roofadvisor/dev-kit/scripts" && cp "$VT" "$vt3/node_modules/@roofadvisor/dev-kit/scripts/"
+echo "node_modules/" >> "$vt3/.git/info/exclude"   # as every project ignores it: an install is not content
+( cd "$vt3" && sha=$(git rev-parse feat/z) && printf 'refs/heads/feat/z %s refs/heads/feat/z %s\n' "$sha" 0000000000000000000000000000000000000000 | env -u CI sh "$PH" origin "$vup" ) >/dev/null 2>&1
+ok "installed, it runs the check: an unverified push is refused" 1 $?
+( cd "$vt3" && env -u CI bash "$VT" record --as full ) >/dev/null 2>&1
+( cd "$vt3" && sha=$(git rev-parse feat/z) && printf 'refs/heads/feat/z %s refs/heads/feat/z %s\n' "$sha" 0000000000000000000000000000000000000000 | env -u CI sh "$PH" origin "$vup" ) >/dev/null 2>&1
+ok "and a recorded pass lets it through" 0 $?
 
 vmc=$(mktemp -d); mkrepo "$vmc"
 ( cd "$vmc" && CI=true bash "$MARK" -- true ) >/dev/null 2>&1; got=$?

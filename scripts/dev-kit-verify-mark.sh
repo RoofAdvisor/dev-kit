@@ -23,6 +23,8 @@
 #    finished run and leaves the marker as it was.
 #  - The marker lists the removals and renames in the tree as the run starts. They have
 #    no file to date, so done-check blocks on one the marker does not list.
+#  - A pass is also recorded for the pre-push check (scripts/dev-kit-verified-tree.sh),
+#    by the content it ran on, when that content is the same before and after the run.
 #  - --as names which verify ran (full, or the project's declared fast check;
 #    .claude/verify.json). The marker records it with the command, and done-check
 #    names it when it blocks.
@@ -90,6 +92,16 @@ fi
 refusal=""
 [ -n "$stamp" ] && refusal="$stamp.refused"
 trap '[ -n "$stamp" ] && rm -f "$stamp" "$refusal"' EXIT
+# The content this run starts on, for the pre-push check (2.8.0;
+# scripts/dev-kit-verified-tree.sh, beside this file). A pass is recorded for a push
+# only when the content is the same when the run ends: a file edited while a verify ran
+# was not checked by it. The script missing (this file vendored alone) records nothing,
+# and says so once the run has passed.
+vtree="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dev-kit-verified-tree.sh"
+tree_before=""
+if [ -n "$root" ] && [ -f "$vtree" ]; then
+  tree_before=$(bash "$vtree" tree 2>/dev/null) || tree_before=""
+fi
 # Without these traps bash would still exit on the signal, but say so plainly: an
 # interrupted run writes nothing.
 trap 'echo "$me: interrupted; no marker written." >&2; exit 130' INT
@@ -149,4 +161,16 @@ fi
 printf '%s\tverify\t%s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$label" "$(printf '%s' "${cmdline% }" | cut -c1-60)" \
   >> "$logroot/.claude/.session-log" 2>/dev/null
 echo "$me: verify passed ($label); marker written, dated from the run's start ($started)." >&2
+if [ ! -f "$vtree" ]; then
+  echo "$me: dev-kit-verified-tree.sh is not beside this script, so this pass is not recorded for the pre-push check." >&2
+elif [ -z "$tree_before" ]; then
+  echo "$me: the working tree could not be read when the run started, so this pass is not recorded for the pre-push check." >&2
+else
+  tree_after=$(bash "$vtree" tree 2>/dev/null) || tree_after=""
+  if [ "$tree_after" = "$tree_before" ]; then
+    bash "$vtree" record --as "$label" --tree "$tree_after" || true
+  else
+    echo "$me: files changed while the verify ran, so this pass is NOT recorded for the pre-push check: it did not check them. Run it again without editing." >&2
+  fi
+fi
 exit 0

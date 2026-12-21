@@ -98,6 +98,14 @@ project's own resolver script — and the registry gates were copies under
 A project with no `package.json` cannot take a dependency; it keeps the registry
 fragment and its honest `SKIPPED`, and this migration does not apply to it.
 
+**The pre-push hook (2.8.0).** A project scaffolded before 2.8.0 has none. Offer it,
+do not assume: every push in that repo then needs a verify that passed on the content
+pushed. To add it: pin the kit at `v2.8.0` or later, copy
+`templates/scaffold/githooks/pre-push` to `.githooks/pre-push` (executable), run
+`git config core.hooksPath .githooks`, and make sure the project's verify command runs
+through `scripts/dev-kit-verify-mark.sh`. A project that already has its own
+content-matched pre-push check (GHL-MCP's `scripts/pre-push-check.mjs`) keeps it.
+
 ## After applying
 
 1. Run the project verify command. An upgrade that breaks verify is not done.
