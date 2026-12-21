@@ -42,6 +42,10 @@ hook_marker_fresh_from_wrapper "$root/.claude/.last-verify" && exit 0
   echo "label=$kind"
   echo "command=$(printf '%s' "$cmd" | head -1 | cut -c1-200 | tr '\t' ' ')"
   echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # The removals and renames this run had in front of it (hook_gone_paths). done-check
+  # blocks on one made later; `tracks=gone` says this marker lists them at all.
+  echo "tracks=gone"
+  hook_gone_paths "$root" | sed 's/^/gone=/'
 } > "$root/.claude/.last-verify" 2>/dev/null || touch "$root/.claude/.last-verify"
 # First line only, then truncate, then flatten tabs. `cut -c1-60` operates PER
 # LINE: given a multi-line command — any `git commit` carrying a heredoc message

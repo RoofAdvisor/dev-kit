@@ -258,5 +258,32 @@ printf "const REPORTING_CUSTOM_OBJECTS = [\n  { label: 'Communities', objectKey:
 ( cd "$T15" && python3 "$KIT/scripts/check_guess_lists.py" >/dev/null 2>&1 ); check "S-05 green: object-array entries holding a nested object still fail to match (fail-closed, unchanged)" 0 $?
 rm -rf "$T15"
 
+# ---------- O-02 check_rollback's PR body, and pr_preflight ----------
+# The body check ran only on a non-empty PR_BODY, which only CI has: it could not fail
+# before a push, and an empty body passed. PR_BODY_FILE is the drafted body.
+T16="$(mktemp -d)"
+( cd "$T16" && git init -q && git config user.email t@t && git config user.name t \
+  && echo x > a.py && git add -A && git commit -q -m "chore: baseline" && git branch -M main && git checkout -q -b feat \
+  && echo y >> a.py && git commit -q -am "feat(scope): a change" )
+printf '## What\n\nA change.\n\n## Rollback\n\nRevert the commit.\n' > "$T16/good.md"
+printf '## What\n\nA change.\n' > "$T16/bad.md"
+RB="$KIT/scripts/check_rollback.py"
+( cd "$T16" && env -u PR_BODY BASE_REF=main PR_BODY_FILE=good.md python3 "$RB" >/dev/null 2>&1 ); check "O-02 green: a body file with a Rollback section passes" 0 $?
+( cd "$T16" && env -u PR_BODY BASE_REF=main PR_BODY_FILE=bad.md python3 "$RB" >/dev/null 2>&1 ); check "O-02 red: a body file with no Rollback section blocks" 1 $?
+( cd "$T16" && env -u PR_BODY BASE_REF=main PR_BODY_FILE=absent.md python3 "$RB" >/dev/null 2>&1 ); check "O-02 red: an unreadable body file blocks (fail-loud)" 1 $?
+( cd "$T16" && env -u PR_BODY_FILE BASE_REF=main PR_BODY="" python3 "$RB" >/dev/null 2>&1 ); check "O-02 red: a body given and empty blocks" 1 $?
+( cd "$T16" && env -u PR_BODY_FILE BASE_REF=main PR_BODY="$(cat "$T16/good.md")" python3 "$RB" >/dev/null 2>&1 ); check "O-02 green: PR_BODY with a Rollback section passes, as in CI" 0 $?
+out=$( cd "$T16" && env -u PR_BODY -u PR_BODY_FILE BASE_REF=main python3 "$RB" 2>&1 ); rc=$?
+check "O-02: no body given still exits 0 (the migration half ran)" 0 $rc
+printf '%s' "$out" | grep -q "NOT CHECKED"; check "O-02: and says the body went unchecked (A8)" 0 $?
+PF="$KIT/scripts/pr_preflight.sh"
+( cd "$T16" && env -u BASE_REF -u PR_BODY bash "$PF" good.md main >/dev/null 2>&1 ); check "preflight green: good body, conventional commit" 0 $?
+( cd "$T16" && env -u BASE_REF -u PR_BODY bash "$PF" bad.md main >/dev/null 2>&1 ); check "preflight red: no Rollback section" 1 $?
+( cd "$T16" && env -u BASE_REF -u PR_BODY bash "$PF" good.md no-such-ref >/dev/null 2>&1 ); check "preflight red: an unresolvable base is a failure, not a skip" 1 $?
+( cd "$T16" && env -u BASE_REF -u PR_BODY bash "$PF" absent.md main >/dev/null 2>&1 ); check "preflight: a missing body file is a usage error" 64 $?
+( cd "$T16" && git commit -q --allow-empty -m "added some stuff" \
+  && env -u BASE_REF -u PR_BODY bash "$PF" good.md main >/dev/null 2>&1 ); check "preflight red: an unconventional commit subject (C-06)" 1 $?
+rm -rf "$T16"
+
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

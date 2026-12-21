@@ -169,9 +169,18 @@ uv add --dev ruff mypy pytest hypothesis
 # TypeScript
 corepack enable && corepack use pnpm@latest
 
-# Solidity (blockchain module only)
-curl -L https://foundry.paradigm.xyz | bash && foundryup
+# Solidity (blockchain module only). Never `curl … | bash`: that runs whatever the
+# URL serves at that moment, unread. Fetch the installer at a fixed commit, check it
+# is the file that was reviewed, then run it. Commit and hash below are foundryup at
+# Foundry v1.11.0 (checked 2026-12-20); move both together when raising the pin.
+curl --proto '=https' -fsSL -o foundryup.sh \
+  https://raw.githubusercontent.com/foundry-rs/foundry/a85487150c92bfc121bd8e574288c60373253c0c/foundryup/foundryup
+echo "5caa4bcbb672eff1dfc6c91cab82d4314a30c2a742238810d792ba87b9250e18  foundryup.sh" | shasum -a 256 -c - \
+  && bash foundryup.sh
 ```
+
+Then install the Foundry release the project pins, not the newest: the installer takes
+a version (see `foundryup --help`; it was rewritten in 2026, so read its flags there).
 
 Commit `.python-version`, `uv.lock`, `packageManager` in package.json, `pnpm-lock.yaml`, `foundry.toml`.
 
