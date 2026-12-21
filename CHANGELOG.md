@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.7.3 — a session that only pulled is not asked for a verify
+
+2.7.2 made the Stop hook judge what a session committed. It judged every path that
+differed between the session's start and `HEAD`, so a session that only pulled, and
+wrote nothing, was asked to verify other people's commits.
+
+- **Only the session's own work is asked about.** A commit already on the remote's
+  default branch is not the session's. Only that branch: a commit the session pushed to
+  its own branch is still its own.
+  - Pulled, wrote nothing: not asked.
+  - A docs-only commit of its own beside a pull of source: not asked.
+  - Source work of its own, committed or not, plus a pull: asked, and the pulled files
+    count, since nothing has verified the two together.
+  - Merging the default branch into a feature branch makes a commit of the session's
+    own, so it is asked about; a fast-forward is not.
+  - No remote default branch to compare with: every commit since the start is the
+    session's, as in 2.7.2.
+- **Fixed:** a file the session added and later removed, both in commits, is no
+  difference between its start and `HEAD`, so removing it after the last pass was never
+  seen. Committed removals are now read from the commits themselves. In a repository
+  with no commit when the session started, that lookup also used a range that names no
+  commit.
+
+
 ## 2.7.2 — committed work is asked for a verify too
 
 The Stop hook read `git status`, so a session that committed before it stopped had a

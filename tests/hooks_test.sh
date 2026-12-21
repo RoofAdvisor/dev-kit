@@ -1451,6 +1451,60 @@ ok "the note lives in the git dir, so git status never shows it" "" "$(cd "$cw3"
 cw4=$(mktemp -d); ( cd "$cw4" && git init -q && git config user.email t@t && git config user.name t && echo x > a.ts && git add -A && git commit -qm init && echo y >> a.ts && git commit -qam "feat: a" ); mkstate "$cw4"
 dcp "with no note of where the session started, a clean tree is not asked" 0 "$cw4" "$(stop_json "$cw4")"
 
+# Only the session's OWN work is asked about (2.7.3). 2.7.2 judged every path that
+# differed between the session's start and HEAD, so a session that only pulled, and
+# wrote nothing, was asked to verify other people's commits. Commits already on the
+# remote's default branch are not the session's. Once the session has work of its own,
+# the pulled files count again: nothing has verified the two together.
+up=$(mktemp -d); ( cd "$up" && git init -q --bare -b main )
+seedc=$(mktemp -d); ( cd "$seedc" && git init -q -b main && git config user.email t@t && git config user.name t && echo x > a.ts && echo x > b.ts && git add -A && git commit -qm init && git remote add origin "$up" && git push -q origin main )
+upstream_adds() { ( cd "$seedc" && echo "$1" >> b.ts && git commit -qam "feat: upstream $1" && git push -q origin main ); }
+pp=$(mktemp -d); git clone -q "$up" "$pp"; ( cd "$pp" && git config user.email t@t && git config user.name t ); mkstate "$pp"
+sstart "$pp"
+upstream_adds one
+( cd "$pp" && git pull -q --ff-only origin main )
+dcp "a session that only pulled, and wrote nothing, is not asked" 0 "$pp" "$(stop_json "$pp")"
+# Its own commit on top of a pull: asked, and the pulled file is part of what is unverified.
+( cd "$pp" && echo y >> a.ts && git commit -qam "feat: own change" )
+dcp "its own commit after a pull is asked" 2 "$pp" "$(stop_json "$pp")"
+mark "$pp" -- true
+dcp "control: a verify clears it" 0 "$pp" "$(stop_json "$pp")"
+sleep 1   # mtimes are whole seconds: the pull must land after the marker's second
+upstream_adds two
+( cd "$pp" && git pull -q --rebase origin main )
+dcp "own work, verified, then a pull: asked again, the two were never verified together" 2 "$pp" "$(stop_json "$pp")"
+mark "$pp" -- true
+dcp "control: and a verify of the two together clears it" 0 "$pp" "$(stop_json "$pp")"
+# Uncommitted work of its own, plus a pull.
+pq=$(mktemp -d); git clone -q "$up" "$pq"; ( cd "$pq" && git config user.email t@t && git config user.name t ); mkstate "$pq"
+sstart "$pq"
+( cd "$pq" && echo y >> a.ts ); mark "$pq" -- true
+dcp "control: uncommitted work, verified" 0 "$pq" "$(stop_json "$pq")"
+sleep 1
+upstream_adds three
+( cd "$pq" && git stash -q && git pull -q --ff-only origin main && git stash pop -q )
+dcp "uncommitted work, verified, then a pull: asked again" 2 "$pq" "$(stop_json "$pq")"
+# Pushing its own branch does not make the work someone else's: only the default branch counts.
+pr=$(mktemp -d); git clone -q "$up" "$pr"; ( cd "$pr" && git config user.email t@t && git config user.name t && git checkout -q -b feat/own ); mkstate "$pr"
+sstart "$pr"
+( cd "$pr" && echo y >> a.ts && git commit -qam "feat: own" && git push -q origin feat/own )
+dcp "a commit pushed to its own branch, with no verify, is still asked" 2 "$pr" "$(stop_json "$pr")"
+# A docs-only change of its own beside a pull of source is not a source change.
+ps2=$(mktemp -d); git clone -q "$up" "$ps2"; ( cd "$ps2" && git config user.email t@t && git config user.name t ); mkstate "$ps2"
+sstart "$ps2"
+upstream_adds four
+( cd "$ps2" && git pull -q --ff-only origin main && echo "# notes" > NOTES.md && git add -A && git commit -qm "docs: notes" )
+dcp "a docs-only commit of its own beside a pull of source is not asked" 0 "$ps2" "$(stop_json "$ps2")"
+# A repository with no commit when the session starts: it starts from the empty tree.
+pe=$(mktemp -d); ( cd "$pe" && git init -q -b main && git config user.email t@t && git config user.name t ); mkstate "$pe"
+sstart "$pe"
+( cd "$pe" && echo x > a.ts && echo x > gone.ts && git add -A && git commit -qm "feat: first commit" )
+dcp "the first commit of an empty repository is asked" 2 "$pe" "$(stop_json "$pe")"
+mark "$pe" -- true
+sleep 1
+( cd "$pe" && git rm -q gone.ts && git commit -qm "refactor: drop gone" )
+dcp "and a deletion committed there after the pass is dated, not crashed on" 2 "$pe" "$(stop_json "$pe")"
+
 vmc=$(mktemp -d); mkrepo "$vmc"
 ( cd "$vmc" && CI=true bash "$MARK" -- true ) >/dev/null 2>&1; got=$?
 ok "under CI the run passes and writes no marker" "0 no" "$got $(has_marker "$vmc")"

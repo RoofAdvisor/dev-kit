@@ -101,22 +101,63 @@ status=$(printf '%s\n%s\n' "$status" "$gone" | grep -v '^$' | sort -u)
 # session older than this hook) only the working tree is judged, as before.
 session_base=$(hook_session_base "$input")
 committed_gone=""
+
+# Source paths only, from a list on stdin: the two passes the comment above describes.
+src_only() {
+  local l; l=$(cat)
+  printf '%s\n' "$l" | grep -E '(^|/)design-tokens\.json$|(^|/)kit/tokens/.*\.json$'
+  printf '%s\n' "$l" \
+    | grep -Ev '\.(md|txt|json|ya?ml|lock)$' \
+    | grep -Ev '(^|/)(\.DS_Store|Thumbs\.db|desktop\.ini)$'
+}
+
+# Only the session's OWN work is asked about (2.7.3). 2.7.2 judged every path that
+# differed between the session's start and HEAD, so a session that only pulled, and
+# wrote nothing, was asked to verify other people's commits. A commit already on the
+# remote's default branch is not the session's. Only that branch: a commit the session
+# pushed to its own branch is still its own. Once the session has source work of its
+# own, committed or not, every path since its start counts again, the pulled ones
+# included: nothing has verified the two together. A merge commit counts as the
+# session's (-m), so merging the default branch into a feature branch is asked about;
+# a fast-forward is not. With no remote default branch to compare with, every commit
+# since the start is the session's, as in 2.7.2.
+session_range=""
 if [ -n "$session_base" ]; then
+  # A repository with no commit when the session started is noted as the empty tree,
+  # which names no commit to start a range from.
+  if [ "$(git -C "$root" cat-file -t "$session_base" 2>/dev/null)" = "commit" ]; then
+    session_range="$session_base..HEAD"
+  else
+    session_range="HEAD"
+  fi
   committed=$(git -C "$root" -c core.quotepath=off diff --name-only --no-renames "$session_base" HEAD 2>/dev/null \
     | grep -Ev '^(docs|\.github|\.claude)/')
-  committed_gone=$(git -C "$root" -c core.quotepath=off diff --name-only --no-renames --diff-filter=D "$session_base" HEAD 2>/dev/null \
-    | grep -Ev '^(docs|\.github|\.claude)/')
-  status=$(printf '%s\n%s\n' "$status" "$committed" | grep -v '^$' | sort -u)
+  default_ref=$(git -C "$root" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || default_ref=""
+  if [ -z "$default_ref" ]; then
+    for r in origin/main origin/master; do
+      git -C "$root" rev-parse -q --verify "$r^{commit}" >/dev/null 2>&1 && { default_ref=$r; break; }
+    done
+  fi
+  if [ -n "$default_ref" ]; then
+    own=$(git -C "$root" -c core.quotepath=off log --format= --name-only --no-renames -m "$session_range" --not "$default_ref" 2>/dev/null \
+      | grep -Ev '^(docs|\.github|\.claude)/')
+  else
+    own=$committed
+  fi
+  if [ -n "$(printf '%s\n%s\n' "$status" "$own" | src_only)" ]; then
+    # Removals are read from the commits, not from the two ends: a file the session
+    # added and later removed is no difference between its start and HEAD, yet removing
+    # it after the last pass is a change no verify saw.
+    if [ -n "$default_ref" ]; then
+      committed_gone=$(git -C "$root" -c core.quotepath=off log --format= --name-only --no-renames --diff-filter=D -m "$session_range" --not "$default_ref" 2>/dev/null)
+    else
+      committed_gone=$(git -C "$root" -c core.quotepath=off log --format= --name-only --no-renames --diff-filter=D -m "$session_range" 2>/dev/null)
+    fi
+    committed_gone=$(printf '%s\n' "$committed_gone" | grep -Ev '^(docs|\.github|\.claude)/' | grep -v '^$' | sort -u)
+    status=$(printf '%s\n%s\n%s\n' "$status" "$committed" "$committed_gone" | grep -v '^$' | sort -u)
+  fi
 fi
-changed=$(
-  {
-    printf '%s\n' "$status" \
-      | grep -E '(^|/)design-tokens\.json$|(^|/)kit/tokens/.*\.json$'
-    printf '%s\n' "$status" \
-      | grep -Ev '\.(md|txt|json|ya?ml|lock)$' \
-      | grep -Ev '(^|/)(\.DS_Store|Thumbs\.db|desktop\.ini)$'
-  }
-)
+changed=$(printf '%s\n' "$status" | src_only)
 [ -z "$changed" ] && exit 0
 
 # Said with every block below: a verify that ran but whose status the command did not
@@ -213,7 +254,7 @@ if [ -n "$committed_gone" ]; then
     printf '%s\n' "$changed" | grep -Fxq -- "$f" || continue
     [ -e "$root/$f" ] && continue
     grep -Fxq -- "gone=$f" "$marker" 2>/dev/null && continue
-    ct=$(git -C "$root" log -1 --format=%ct "$session_base..HEAD" -- "$f" 2>/dev/null)
+    ct=$(git -C "$root" log -1 --format=%ct "$session_range" -- "$f" 2>/dev/null)
     case "$ct" in ''|*[!0-9]*) ct=0 ;; esac
     [ "$ct" -gt "$mtime" ] && late="$late  $f"$'\n'
   done <<< "$committed_gone"

@@ -1,6 +1,6 @@
 {
   "name": "@roofadvisor/dev-kit",
-  "version": "2.7.2",
+  "version": "2.7.3",
   "private": true,
   "description": "dev-kit's kit/ and scripts/, installable as a pinned devDependency (github:roofadvisor/dev-kit#vX.Y.Z) so a project's gates run from node_modules on every machine and runner — docs/decisions/005-kit-as-a-dependency.md. Playwright is for the plugin's own render gates (measure_render, verify_states, axe_audit, verify_focustrap, verify_rtl, ...); consumers do not inherit it. See README.md Notes.",
   "files": ["kit", "scripts", ".claude-plugin"],
