@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.8.0 — a push needs a verify that passed on its content, and the banner links the skills page
+
+- **New: the pre-push check, `scripts/dev-kit-verified-tree.sh`.** The Stop hook asks a
+  session whether it verified. Nothing asked the push. A passing verify now records the
+  git tree id of the content it ran on, and a scaffolded git hook (`.githooks/pre-push`,
+  from `templates/scaffold/githooks/pre-push`) refuses a branch push whose content has
+  no such record. Built first in GHL-MCP on 2026-12-20, where all 18 failed pull-request
+  runs of three days were failures a laptop reproduces; this is the same rule for every
+  project that pins the kit.
+  - Content, not time. A commit made after the verify, or an amended message, changes
+    no tree and needs no second run. One changed byte does.
+  - `dev-kit-verify-mark.sh` records a pass only when the content is the same before
+    and after the run. `verify-record.sh` records a verify run through Claude's Bash tool.
+  - A full verify vouches for the content whatever its base. A fast verify counts only
+    from the merge-base it measured the change against.
+  - Not judged: a delete, a tag, the default branch. A branch that changes nothing is
+    let through and says nothing was checked.
+  - The kit's own runtime files (`.claude/.last-verify`, `.session-log`,
+    `.enforcement-log`) are left out of both sides, so a repo that never ignored them
+    still matches.
+  - The hook runs no test. `git push --no-verify` skips it; CI still gates the merge.
+    With the kit's script missing it refuses and says to run `npm ci`.
+- **Opt-in for existing projects.** `/project-init` writes the hook for a new project.
+  An existing one gets it through `/framework-upgrade`, which offers it and does not
+  assume. Nothing changes in a repo until `.githooks/pre-push` is there and
+  `core.hooksPath` points at it.
+- **The session-start banner links the skills-and-process page**, so a session can hand
+  the link over when asked what dev-kit can do or what to run next.
+  `DEV_KIT_REFERENCE_URL` replaces the link; set empty, the line is dropped. The default
+  page is the owner's and opens only for people it is shared with.
+
 ## 2.7.3 — a session that only pulled is not asked for a verify
 
 2.7.2 made the Stop hook judge what a session committed. It judged every path that

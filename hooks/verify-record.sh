@@ -47,6 +47,11 @@ hook_marker_fresh_from_wrapper "$root/.claude/.last-verify" && exit 0
   echo "tracks=gone"
   hook_gone_paths "$root" | sed 's/^/gone=/'
 } > "$root/.claude/.last-verify" 2>/dev/null || touch "$root/.claude/.last-verify"
+# And for the pre-push check, by content (2.8.0; scripts/dev-kit-verified-tree.sh). This
+# hook runs after the command, so the content recorded is what the tree holds now: an
+# edit made during the run is not told apart here, as it is not for the marker above.
+vtree="$(dirname "${BASH_SOURCE[0]}")/../scripts/dev-kit-verified-tree.sh"
+[ -f "$vtree" ] && bash "$vtree" record --as "$kind" >/dev/null 2>&1
 # First line only, then truncate, then flatten tabs. `cut -c1-60` operates PER
 # LINE: given a multi-line command — any `git commit` carrying a heredoc message
 # — it emitted one log line per input line, every line after the first a bare

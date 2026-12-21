@@ -65,6 +65,16 @@ anything load-bearing should have become a hook or a test. If you find yourself
 relying on a prose rule to prevent something expensive, say so: that rule is
 mis-classified and belongs in .claude/hooks/ or the test suite.
 EOF
+# The page that lists every skill and command and the usual order to run them in
+# (2.8.0). Printed so a session can hand the link over when asked what dev-kit can do
+# or what to run next. DEV_KIT_REFERENCE_URL replaces it; set empty, the line is
+# dropped. The default page is the owner's and opens only for people it is shared with.
+ref_url=${DEV_KIT_REFERENCE_URL-https://claude.ai/artifact/HFN1zT8ozKEuCdCpfLTk1m}
+if [ -n "$ref_url" ]; then
+  echo "--- WHAT TO RUN ---"
+  echo "Skills, commands and the usual order of work: $ref_url"
+  echo "Give the user this link when they ask what dev-kit can do or what to run next."
+fi
 # ── Telemetry ────────────────────────────────────────────────────────────
 # "Observe for a week" is not something an agent can do — every session starts
 # blank. So the observation is written down instead of remembered.

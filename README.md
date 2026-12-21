@@ -37,6 +37,7 @@ uninstall/reinstall steps.
 | Rules modules | 25 | composable `.claude/rules/*.md`; 4 always-on (`core`, `guards`, `response-format`, `silent-degradation`), 21 selected by the `/project-init` interview |
 | Hooks | 4 events | `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` (5 scripts: guard, Rule 0, verify record, session telemetry, done-check) — harness-only; the SessionStart banner is a rules index and the enforcement note, never a second copy of CLAUDE.md |
 | Verify marker | 1 script | `scripts/dev-kit-verify-mark.sh -- <verify>`: a project's verify writes done-check's marker itself on exit 0, so a run in a terminal tab counts; `.claude/verify.json` declares the full and a fast verify |
+| Pre-push check | 1 script | `scripts/dev-kit-verified-tree.sh`: a passing verify records the git tree id it ran on, and the scaffolded `.githooks/pre-push` refuses a branch push whose content has no such record. Runs no test; `git push --no-verify` skips it |
 | `kit/` | — | DTCG tokens (14 files), 52 component specs, taste doctrine, WCAG 2.2 checklists, framework adapters, workflows, ~30 local verification scripts |
 
 **Token cost:** `claude plugin details dev-kit` reports ~3,423 always-on tokens —

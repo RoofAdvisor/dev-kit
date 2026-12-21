@@ -1,0 +1,19 @@
+#!/bin/sh
+# dev-kit pre-push hook — written into the repo by /project-init as .githooks/pre-push.
+# Active once `git config core.hooksPath .githooks` is set (one setting, shared by
+# every worktree of the repo).
+#
+# A branch is pushed only when a verify passed on exactly the content being pushed. The
+# check is the kit's scripts/dev-kit-verified-tree.sh; this file only finds it. It runs
+# no test. `git push --no-verify` skips it; CI still gates the merge.
+#
+# The kit's script missing is a refusal, not a pass: absence reads as permission
+# otherwise, and a checkout that never ran `npm ci` would push unchecked.
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+for s in "$root/node_modules/@roofadvisor/dev-kit/scripts/dev-kit-verified-tree.sh" "$root/scripts/dev-kit-verified-tree.sh"; do
+  [ -f "$s" ] && exec bash "$s" pre-push "$@"
+done
+echo "pre-push: REFUSED: dev-kit-verified-tree.sh is not installed, so the push cannot be checked." >&2
+echo "  Run \`npm ci\` (the kit is a pinned devDependency), then push again." >&2
+echo "  \`git push --no-verify\` skips this check; CI still gates the merge." >&2
+exit 1
