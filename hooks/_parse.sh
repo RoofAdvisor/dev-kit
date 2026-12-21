@@ -427,8 +427,12 @@ log_deny() {
   return 0
 }
 
-# hook_force_or_wipe <command> — prints C-02 for a forced push, C-09 for a
-# recursive delete of root or home, nothing otherwise.
+# hook_force_or_wipe <command> [extra protected branches] — prints one of:
+#   C-02            a bare forced push
+#   C-02:protected  a lease push that lands on a protected branch
+#   C-02:unnamed    a lease push that does not itself say which branch it moves
+#   C-09            a recursive delete of root or home
+# and nothing otherwise.
 #
 # The command is read as words, not as one string. The patterns this replaces
 # were literal — a forced push only as `push` directly followed by the flag, a
@@ -437,25 +441,60 @@ log_deny() {
 # review, 2026-12). Each `&&`, `||`, `;`, `|` segment is judged alone, so a
 # `-f` belonging to a later command is not read as the push's flag. Quotes are
 # dropped first: `bash -c "…"` and "$HOME" hide nothing.
+#
+# A lease is not a bare force (2.7.1). --force-with-lease refuses to move a ref
+# someone else advanced, and a stacked-PR rebase needs it; GHL-MCP's owner ruling of
+# 2026-08-17 allows it, and 2.7.0 denied it at every position. A bare force (--force,
+# -f, a +refspec) is C-02 wherever it sits, beside a lease or not.
+#
+# A lease is judged from the command alone, never from the checkout. It is allowed
+# only when every refspec says where it lands and none of those is protected: main,
+# master, production, and any name passed as the second argument (the project's
+# .claude/protected-branches). A lease that names no refspec, names one as HEAD or @,
+# or pushes --all or --mirror moves whatever is checked out wherever the command ends
+# up running. Reading the branch here would judge `cd other && git push …` by this
+# session's tree, not the one pushed, so that push is refused: name the branch.
 hook_force_or_wipe() {
-  local seps seg w base pushed removing recursive wipe
+  local seps seg w base dest pushed removing recursive wipe lease tomain unnamed npos skipval extra="${2-}" x
   local -a words
   seps=${1//&&/$'\n'}; seps=${seps//||/$'\n'}
   seps=${seps//;/$'\n'}; seps=${seps//|/$'\n'}
   seps=${seps//[\"\'\\]/}
   seps=${seps//[\`()]/ }
   while IFS= read -r seg; do
-    pushed=""; removing=""; recursive=""; wipe=""
+    pushed=""; removing=""; recursive=""; wipe=""; lease=""; tomain=""; unnamed=""; npos=0; skipval=""
     read -ra words <<< "$seg"
     for w in ${words[@]+"${words[@]}"}; do
       if [ -n "$pushed" ]; then
-        case "$w" in
-          --force|--force-with-lease|--force-with-lease=*|--force-if-includes|+?*)
-              echo "C-02"; return 0 ;;
-        esac
-        # A short-flag cluster holding f: -f, -uf, -fu. Never a long flag
-        # (--follow-tags) and never a branch name (fix/ff-only has no dash).
-        [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && { echo "C-02"; return 0; }
+        if [ -n "$skipval" ]; then
+          skipval=""
+        else
+          case "$w" in
+            --force|+?*) echo "C-02"; return 0 ;;
+            --force-with-lease|--force-with-lease=*|--force-if-includes) lease=1 ;;
+            # Every branch at once: nothing here names where it lands.
+            --all|--mirror|--branches) unnamed=1 ;;
+            # An option that takes its value as the next word: that word is not a
+            # remote or a refspec.
+            -o|--push-option|--repo|--receive-pack|--exec) skipval=1 ;;
+            -*)
+              # A short-flag cluster holding f: -f, -uf, -fu. Never a long flag
+              # (--follow-tags) and never a branch name (fix/ff-only has no dash).
+              [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && { echo "C-02"; return 0; } ;;
+            *)
+              # The first plain word is the remote; each one after it is a refspec,
+              # and what follows its last colon is where it lands.
+              npos=$((npos + 1))
+              if [ "$npos" -ge 2 ]; then
+                dest=${w##*:}; dest=${dest#refs/heads/}
+                case "$dest" in
+                  main|master|production) tomain=1 ;;
+                  HEAD|@|"")              unnamed=1 ;;
+                  *) for x in $extra; do [ "$dest" = "$x" ] && tomain=1; done ;;
+                esac
+              fi ;;
+          esac
+        fi
       fi
       if [ -n "$removing" ]; then
         case "$w" in
@@ -471,8 +510,13 @@ hook_force_or_wipe() {
       [ "$w" = "push" ] && pushed=1
       [ "$base" = "rm" ] && removing=1
     done
-    # Judged at the end of the segment: `rm / -rf` puts the flags last.
+    # Judged at the end of the segment: `rm / -rf` puts the flags last, and a lease
+    # may come before or after the refspec it covers.
     [ -n "$wipe" ] && [ -n "$recursive" ] && { echo "C-09"; return 0; }
+    if [ -n "$lease" ]; then
+      [ -n "$tomain" ] && { echo "C-02:protected"; return 0; }
+      { [ -n "$unnamed" ] || [ "$npos" -lt 2 ]; } && { echo "C-02:unnamed"; return 0; }
+    fi
   done <<< "$seps"
   return 0
 }

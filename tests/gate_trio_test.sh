@@ -109,6 +109,18 @@ T6="$(mktemp -d)"
 ( cd "$T6" && BASE_REF=main python3 "$KIT/scripts/check_test_count.py" >/dev/null 2>&1 ); check "C-08 red: test deletion blocks" 1 $?
 ( cd "$T6" && BASE_REF=main PR_BODY="test-removal-ok: test_b covered dead feature Z, replaced by integration suite" python3 "$KIT/scripts/check_test_count.py" >/dev/null 2>&1 ); check "C-08 green: stated waiver passes" 0 $?
 ( cd "$T6" && python3 "$KIT/scripts/check_test_count.py" 2>/dev/null | grep -q "NOTE" ); check "C-08 states not-evaluable without BASE_REF" 0 $?
+# A file under tests/ that is not UTF-8 (a binary fixture) crashed the count at the base
+# ref: `git show` was decoded strictly. Found running pr_preflight in roof-club and
+# GHL-MCP, 2026-12-20. The worktree count already read such a file leniently.
+T6b="$(mktemp -d)"
+( cd "$T6b" && git init -q && git config user.email t@t && git config user.name t && mkdir tests \
+  && printf 'def test_a():\n    pass\n' > tests/test_a.py && printf '\x89PNG\x0d\x0a\x1a\x0a\x81\x00\xff' > tests/fixture.png \
+  && git add -A && git commit -q -m "chore: baseline" && git branch -M main && git checkout -q -b feat \
+  && printf 'def test_b():\n    pass\n' > tests/test_b.py && git add -A && git commit -q -m "test: add b" )
+( cd "$T6b" && BASE_REF=main python3 "$KIT/scripts/check_test_count.py" >/dev/null 2>&1 ); check "C-08 green: a non-UTF-8 file under tests/ does not crash the count" 0 $?
+( cd "$T6b" && git rm -q tests/test_a.py tests/test_b.py && git commit -q -m "test: drop both" \
+  && BASE_REF=main python3 "$KIT/scripts/check_test_count.py" >/dev/null 2>&1 ); check "C-08 red: and a deletion beside it still blocks" 1 $?
+rm -rf "$T6b"
 rm -rf "$T6"
 
 # ---------- C-08 baseline/worktree skip-dir agreement (PR #33 review finding) ----------

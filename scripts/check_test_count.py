@@ -42,7 +42,10 @@ def count_at(ref):
         if not TEST_FILE.search(f):
             continue
         try:
-            blob = subprocess.run(["git", "show", f"{ref}:{f}"], capture_output=True, text=True, check=True).stdout
+            # Decoded leniently, as count_worktree() reads its files: a binary fixture
+            # under tests/ is not UTF-8, and a strict decode crashed the whole gate.
+            blob = subprocess.run(["git", "show", f"{ref}:{f}"], capture_output=True,
+                                  encoding="utf-8", errors="replace", check=True).stdout
         except subprocess.CalledProcessError:
             continue
         total += len(CASE.findall(blob))

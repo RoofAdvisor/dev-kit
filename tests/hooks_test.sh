@@ -90,6 +90,43 @@ check "blocks a -uf flag cluster"          2 guard.sh '{"tool_input":{"command":
 check "blocks git -C dir push --force"     2 guard.sh '{"tool_input":{"command":"git -C sub push origin main --force"}}'
 check "blocks a force push after &&"       2 guard.sh '{"tool_input":{"command":"npm test && git push origin main --force"}}'
 check "blocks a force push inside bash -c" 2 guard.sh '{"tool_input":{"command":"bash -c \"git push origin main --force\""}}'
+# A lease is not a bare force (2.7.1). It refuses to move a ref someone else advanced,
+# and stacked-PR rebases need it: GHL-MCP's owner ruling of 2026-08-17 allows it, and
+# 2.7.0 denied it at every position. Allowed only when the command itself says where it
+# lands and that is not a protected branch. Nothing is read from the checkout: a push
+# that names no branch, or names it as HEAD, moves whatever is checked out wherever the
+# command ends up running (`cd other && git push …`), which a guard reading its own
+# working directory would judge by the wrong tree. A bare force is denied wherever it
+# sits, lease or not.
+lz=$(mktemp -d); ( cd "$lz" && git init -q && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init && git branch -M main && git checkout -q -b feat/x ); mkstate "$lz"
+check "allows a lease push of a named feature branch"  0 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin feat/x"}}' "$lz"
+check "allows a trailing lease on a named branch"      0 guard.sh '{"tool_input":{"command":"git push origin feat/x --force-with-lease"}}' "$lz"
+check "allows lease with --force-if-includes"          0 guard.sh '{"tool_input":{"command":"git push --force-with-lease --force-if-includes origin feat/x"}}' "$lz"
+check "allows a lease with an expected value"          0 guard.sh '{"tool_input":{"command":"git push --force-with-lease=feat/x:abc123 origin feat/x"}}' "$lz"
+check "allows a lease onto a named remote branch"      0 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin HEAD:feat/x"}}' "$lz"
+check "a branch merely containing main is not main"    0 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin fix/main-nav"}}' "$lz"
+check "blocks a lease that names no branch"            2 guard.sh '{"tool_input":{"command":"git push --force-with-lease"}}' "$lz"
+check "blocks a lease with only a remote"              2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin"}}' "$lz"
+check "blocks a lease that names the branch as HEAD"   2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin HEAD"}}' "$lz"
+check "blocks a lease with --all"                      2 guard.sh '{"tool_input":{"command":"git push --force-with-lease --all origin"}}' "$lz"
+check "blocks a lease with --mirror"                   2 guard.sh '{"tool_input":{"command":"git push --mirror --force-with-lease origin feat/x"}}' "$lz"
+check "blocks a lease that names main"                 2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin main"}}' "$lz"
+check "blocks a lease onto main by refspec"            2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin HEAD:main"}}' "$lz"
+check "blocks a lease onto refs/heads/main"            2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin feat/x:refs/heads/main"}}' "$lz"
+check "blocks a lease that names master"               2 guard.sh '{"tool_input":{"command":"git push origin master --force-with-lease"}}' "$lz"
+check "blocks a lease that names production"           2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin production"}}' "$lz"
+check "blocks a lease when one of two refspecs is main" 2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin feat/x main"}}' "$lz"
+check "blocks a lease onto main after a cd elsewhere"  2 guard.sh '{"tool_input":{"command":"cd ../other && git push --force-with-lease origin main"}}' "$lz"
+check "blocks an unnamed lease after a cd elsewhere"   2 guard.sh '{"tool_input":{"command":"cd ../other && git push --force-with-lease"}}' "$lz"
+check "blocks a bare force beside a lease"             2 guard.sh '{"tool_input":{"command":"git push --force-with-lease --force origin feat/x"}}' "$lz"
+check "blocks -f on a feature branch all the same"     2 guard.sh '{"tool_input":{"command":"git push -f origin feat/x"}}' "$lz"
+check "a push option's value is not read as the branch" 2 guard.sh '{"tool_input":{"command":"git push --force-with-lease -o ci.skip origin"}}' "$lz"
+# A project names its own long-lived branches in .claude/protected-branches, one a line.
+check "control: staging is not protected by default"   0 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin staging"}}' "$lz"
+printf '# long-lived branches of this project\nstaging\nrelease/2026\n' > "$lz/.claude/protected-branches"
+check "blocks a lease onto a branch the project lists" 2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin staging"}}' "$lz"
+check "blocks a lease onto a listed branch with a slash" 2 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin HEAD:release/2026"}}' "$lz"
+check "and a branch the project does not list is still allowed" 0 guard.sh '{"tool_input":{"command":"git push --force-with-lease origin feat/x"}}' "$lz"
 check "allows a plain push"                0 guard.sh '{"tool_input":{"command":"git push origin main"}}'
 check "allows push -u to a feature branch" 0 guard.sh '{"tool_input":{"command":"git push -u origin fix/ff-only"}}'
 check "allows push --follow-tags"          0 guard.sh '{"tool_input":{"command":"git push --follow-tags origin main"}}'
@@ -1084,9 +1121,17 @@ for fpcmd in "git push origin main --force" "git push origin +main" "git push or
   printf '{"tool_input":{"command":"%s"}}' "$fpcmd" | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
   if [ "$got" -eq 2 ]; then echo "  PASS  fallback blocks: $fpcmd"; pass=$((pass+1)); else echo "  FAIL  fallback blocks: $fpcmd (got $got)"; fail=$((fail+1)); fi
 done
-for okcmd in "git push origin main" "git push -u origin fix/ff-only"; do
+for okcmd in "git push origin main" "git push -u origin fix/ff-only" "git push --force-with-lease origin feat/x" "git push origin feat/x --force-with-lease"; do
   printf '{"tool_input":{"command":"%s"}}' "$okcmd" | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
   if [ "$got" -eq 0 ]; then echo "  PASS  fallback allows: $okcmd"; pass=$((pass+1)); else echo "  FAIL  fallback allows: $okcmd (got $got)"; fail=$((fail+1)); fi
+done
+for fpcmd in "git push --force-with-lease origin HEAD:main" "git push origin master --force-with-lease" "git push --force-with-lease --force origin feat/x"; do
+  printf '{"tool_input":{"command":"%s"}}' "$fpcmd" | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
+  if [ "$got" -eq 2 ]; then echo "  PASS  fallback blocks: $fpcmd"; pass=$((pass+1)); else echo "  FAIL  fallback blocks: $fpcmd (got $got)"; fail=$((fail+1)); fi
+done
+for fpcmd in "git push --force-with-lease" "git push --force-with-lease origin" "git push --force-with-lease origin HEAD" "git push --force-with-lease origin production" "git push --force-with-lease --all origin"; do
+  printf '{"tool_input":{"command":"%s"}}' "$fpcmd" | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
+  if [ "$got" -eq 2 ]; then echo "  PASS  fallback blocks: $fpcmd"; pass=$((pass+1)); else echo "  FAIL  fallback blocks: $fpcmd (got $got)"; fail=$((fail+1)); fi
 done
 echo '{"tool_input":{"command":"pnpm test"}}' | (cd "$gl" && bash "$GL") >/dev/null 2>&1; got=$?
 if [ "$got" -eq 0 ]; then echo "  PASS  fallback allows normal command"; pass=$((pass+1)); else echo "  FAIL  fallback allows normal (got $got)"; fail=$((fail+1)); fi
