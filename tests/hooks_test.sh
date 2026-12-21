@@ -1389,6 +1389,68 @@ printf '{"cwd":"%s","tool_input":{"command":"npm run verify"},"tool_response":{"
   | (cd "$gh2" && bash "$HOOKS/verify-record.sh") >/dev/null 2>&1
 ok "verify-record's marker lists the removal it ran with" yes "$(grep -qFx 'gone=gone.ts' "$gh2/.claude/.last-verify" 2>/dev/null && echo yes || echo no)"
 
+# Committed work is work (2.7.2). done-check read `git status`, so a session that
+# committed before it stopped had a clean tree and was never asked for a verify. In
+# GHL-MCP on 2026-12-17..19 that was every session: 21 starts, no recorded pass, and 18
+# pull-request runs that failed on something a laptop reproduces. The session's first
+# hook call in a tree now notes the commit it started from, and done-check judges what
+# was committed since, by the same rules as what is still uncommitted.
+sstart() { printf '{"hook_event_name":"SessionStart","session_id":"%s","cwd":"%s"}' "${2:-t}" "$1" | (cd "$1" && bash "$HOOKS/session-context.sh") >/dev/null 2>&1; }
+stop_as() { printf '{"hook_event_name":"Stop","session_id":"%s","transcript_path":"/dev/null","cwd":"%s","stop_hook_active":false}' "$2" "$1"; }
+cw=$(mktemp -d); ( cd "$cw" && git init -q && git config user.email t@t && git config user.name t && echo x > a.ts && echo x > gone.ts && echo x > early.ts && git add -A && git commit -qm init ); mkstate "$cw"
+sstart "$cw"
+dcp "control: a session that changed nothing is not asked" 0 "$cw" "$(stop_json "$cw")"
+( cd "$cw" && echo y >> a.ts && git commit -qam "feat: change a" )
+dcp "a change committed with no verify blocks, though the tree is clean" 2 "$cw" "$(stop_json "$cw")"
+msg=$(stop_json "$cw" | (cd "$cw" && bash "$HOOKS/done-check.sh") 2>&1 >/dev/null)
+ok "the block names the committed file" yes "$(printf '%s' "$msg" | grep -qF 'a.ts' && echo yes || echo no)"
+mark "$cw" -- true
+dcp "a verify after the commit clears it" 0 "$cw" "$(stop_json "$cw")"
+sleep 1   # mtimes are whole seconds: the edit must land after the marker's second
+( cd "$cw" && echo z >> a.ts && git commit -qam "feat: change a again" )
+dcp "an edit committed after the pass blocks" 2 "$cw" "$(stop_json "$cw")"
+mark "$cw" -- true
+dcp "control: a run after it clears it" 0 "$cw" "$(stop_json "$cw")"
+# Edit, verify, THEN commit: the commit changes no content, so no second run.
+sleep 1
+( cd "$cw" && echo w >> a.ts ); mark "$cw" -- true
+( cd "$cw" && git commit -qam "feat: commit what was verified" )
+dcp "a commit of already-verified content needs no second run" 0 "$cw" "$(stop_json "$cw")"
+# A deletion that is committed leaves no file and no line in `git status`.
+sleep 1
+( cd "$cw" && git rm -q gone.ts && git commit -qm "refactor: drop gone" )
+dcp "a deletion committed after the pass blocks" 2 "$cw" "$(stop_json "$cw")"
+mark "$cw" -- true
+dcp "and a run after it clears it, for good" 0 "$cw" "$(stop_json "$cw")"
+dcp "(asked twice: a committed deletion does not block again)" 0 "$cw" "$(stop_json "$cw")"
+# Delete, verify, then commit the deletion: the verify saw it gone.
+( cd "$cw" && git rm -q early.ts ); mark "$cw" -- true
+sleep 1
+( cd "$cw" && git commit -qm "refactor: drop early" )
+dcp "a deletion the verify already saw, committed later, needs no second run" 0 "$cw" "$(stop_json "$cw")"
+# Only this session's commits. Another session, started now, did none of the above.
+sstart "$cw" other
+: > "$cw/.claude/.last-verify"; touch -t 202001010000 "$cw/.claude/.last-verify"
+dcp "a session is not asked about commits made before it started" 0 "$cw" "$(stop_as "$cw" other)"
+dcp "control: the session that made them is, on the same stale marker" 2 "$cw" "$(stop_json "$cw")"
+# A commit of docs alone is not a source change.
+cwd2=$(mktemp -d); ( cd "$cwd2" && git init -q && git config user.email t@t && git config user.name t && echo x > a.ts && echo "# d" > README.md && git add -A && git commit -qm init ); mkstate "$cwd2"
+sstart "$cwd2"
+( cd "$cwd2" && echo more >> README.md && git commit -qam "docs: more" )
+dcp "a docs-only commit is not a source change" 0 "$cwd2" "$(stop_json "$cwd2")"
+# SessionStart fires again on resume and compact: the first note stands.
+( cd "$cwd2" && echo y >> a.ts && git commit -qam "feat: a" ); sstart "$cwd2"
+dcp "a resumed session keeps the commit it first started from" 2 "$cwd2" "$(stop_json "$cwd2")"
+# A session that starts elsewhere and moves into a tree: its first command there notes the start.
+cw3=$(mktemp -d); ( cd "$cw3" && git init -q && git config user.email t@t && git config user.name t && echo x > a.ts && git add -A && git commit -qm init ); mkstate "$cw3"
+printf '{"session_id":"t","cwd":"%s","tool_input":{"command":"ls"}}' "$cw3" | (cd "$cw3" && bash "$HOOKS/guard.sh") >/dev/null 2>&1
+( cd "$cw3" && echo y >> a.ts && git commit -qam "feat: a" )
+dcp "the first command in a tree notes the start, with no SessionStart there" 2 "$cw3" "$(stop_json "$cw3")"
+ok "the note lives in the git dir, so git status never shows it" "" "$(cd "$cw3" && git status --porcelain --untracked-files=all | grep -v '^.. \.claude/' )"
+# No note for this session in this tree: judged as before, by the working tree alone.
+cw4=$(mktemp -d); ( cd "$cw4" && git init -q && git config user.email t@t && git config user.name t && echo x > a.ts && git add -A && git commit -qm init && echo y >> a.ts && git commit -qam "feat: a" ); mkstate "$cw4"
+dcp "with no note of where the session started, a clean tree is not asked" 0 "$cw4" "$(stop_json "$cw4")"
+
 vmc=$(mktemp -d); mkrepo "$vmc"
 ( cd "$vmc" && CI=true bash "$MARK" -- true ) >/dev/null 2>&1; got=$?
 ok "under CI the run passes and writes no marker" "0 no" "$got $(has_marker "$vmc")"

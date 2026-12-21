@@ -37,6 +37,10 @@ hook_opted_in || exit 0
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 cwd=$(pwd -P)
 
+# Where this session starts, so done-check can ask about what it commits (2.7.2;
+# hooks/_parse.sh hook_session_base_note).
+hook_session_base_note "$input"
+
 echo "=== PROJECT RULES (injected — cwd is $cwd) ==="
 
 if [ "$cwd" != "$root" ]; then

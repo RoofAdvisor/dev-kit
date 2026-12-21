@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.7.2 — committed work is asked for a verify too
+
+The Stop hook read `git status`, so a session that committed before it stopped had a
+clean tree and was never asked for a verify. Found in GHL-MCP: on 2026-12-17..19 its
+session log shows 21 session starts and no recorded verify pass, and all 18 failed
+pull-request runs of those days failed on something a laptop reproduces.
+
+- **done-check judges what the session committed, not only what is uncommitted.** A
+  session's first hook call in a tree notes the commit it started from. Every source
+  path that differs between that commit and `HEAD` is judged with the uncommitted ones,
+  by the same filters and the same clock.
+  - Committed with no verify recorded: blocked.
+  - Edited after the last pass, then committed: blocked.
+  - Verified, then committed: not asked again. A file's mtime is when it was written,
+    not when it was committed.
+  - A deletion committed after the last pass: blocked, dated by its commit. One the
+    verify already ran with is not.
+  - Docs-only commits, and commits made before the session started, are not asked about.
+- **Where the start is noted.** `session-context.sh` notes it at SessionStart, and
+  `guard.sh` on a session's first command in a tree, since a session that starts in one
+  checkout and moves into a worktree fires no SessionStart there. The first note stands
+  across resume and compact. It is kept in the tree's own git dir
+  (`dev-kit-session-base`), never in the working tree, so `git status` and any check
+  that hashes the working tree never see it.
+- **What a session will notice.** Pulling or rebasing in a tree during a session brings
+  in commits the session did not write; their files are freshly written, so done-check
+  asks for a verify before the session can stop. It still blocks only the first stop of
+  a turn.
+- **Not covered.** A payload with no `session_id`, and a session that began before this
+  version was installed, have no note: only the working tree is judged, as before.
+
 ## 2.7.1 — a lease is not a bare force, and the test count survives a binary fixture
 
 Two things found upgrading roof-club and GHL-MCP to 2.7.0.
