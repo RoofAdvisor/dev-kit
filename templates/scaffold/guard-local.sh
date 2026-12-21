@@ -42,10 +42,12 @@ esac
 # C-02, read word by word: a bare force (--force, -f, a short-flag cluster holding f, a
 # `+refspec`) wherever it sits after `push`. A literal pattern caught the flag only
 # when it came straight after `push` (outside review, 2026-12). A lease is not a bare
-# force (2.7.1): --force-with-lease is allowed unless a refspec it names lands on main
-# or master, or it names none and the checkout is on main or master (or the branch
-# cannot be read). Self-contained on purpose; the plugin's own guard has the same
-# reading in hooks/_parse.sh.
+# force (2.7.1): --force-with-lease is allowed only when the command itself names
+# every branch it moves and none is main, master or production. One that names no
+# refspec, names it as HEAD or @, or pushes --all or --mirror is refused: it moves
+# whatever is checked out wherever the command ends up running, and nothing here reads
+# the checkout. Self-contained on purpose; the plugin's own guard has the same reading
+# in hooks/_parse.sh, and also honours the project's .claude/protected-branches.
 block_c02() {
   echo "BLOCKED by guard-local [C-02]: $1 (fallback guard — plugin may be absent)." >&2
   exit 2
@@ -53,7 +55,7 @@ block_c02() {
 seps=${cmd//&&/$'\n'}; seps=${seps//||/$'\n'}; seps=${seps//;/$'\n'}; seps=${seps//|/$'\n'}
 seps=${seps//[\"\'\\]/}; seps=${seps//[\`()]/ }
 while IFS= read -r seg; do
-  pushed=""; lease=""; tomain=""; npos=0; skipval=""
+  pushed=""; lease=""; tomain=""; unnamed=""; npos=0; skipval=""
   read -ra words <<< "$seg"
   for w in ${words[@]+"${words[@]}"}; do
     if [ -n "$pushed" ]; then
@@ -63,12 +65,16 @@ while IFS= read -r seg; do
         case "$w" in
           --force|+?*) block_c02 "force-push is human-only" ;;
           --force-with-lease|--force-with-lease=*|--force-if-includes) lease=1 ;;
+          --all|--mirror|--branches) unnamed=1 ;;
           -o|--push-option|--repo|--receive-pack|--exec) skipval=1 ;;
           -*) [[ "$w" =~ ^-[A-Za-z]*[fF][A-Za-z]*$ ]] && block_c02 "force-push is human-only" ;;
           *)  npos=$((npos + 1))
               if [ "$npos" -ge 2 ]; then
                 dest=${w##*:}; dest=${dest#refs/heads/}
-                case "$dest" in main|master) tomain=1 ;; esac
+                case "$dest" in
+                  main|master|production) tomain=1 ;;
+                  HEAD|@|"")              unnamed=1 ;;
+                esac
               fi ;;
         esac
       fi
@@ -76,12 +82,9 @@ while IFS= read -r seg; do
     [ "$w" = "push" ] && pushed=1
   done
   if [ -n "$lease" ]; then
-    [ -n "$tomain" ] && block_c02 "a lease push onto main or master is human-only"
-    if [ "$npos" -lt 2 ]; then
-      lease_branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) || lease_branch=""
-      case "$lease_branch" in
-        main|master|"") block_c02 "a lease push that names no branch, from a checkout of main or master or one whose branch cannot be read, is human-only" ;;
-      esac
+    [ -n "$tomain" ] && block_c02 "a lease push onto main, master or production is human-only"
+    if [ -n "$unnamed" ] || [ "$npos" -lt 2 ]; then
+      block_c02 "a lease push must name the branch it moves (git push --force-with-lease origin <branch>)"
     fi
   fi
 done <<< "$seps"

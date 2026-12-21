@@ -353,17 +353,18 @@ esac
 
 # A forced push, and a recursive delete of root or home, in any word order
 # (hooks/_parse.sh has the reading and why the literal patterns were replaced).
-case "$(hook_force_or_wipe "$scrubbed")" in
-  C-02) deny "C-02" "force-push is human-only. A --force-with-lease push of a branch other than main or master is allowed." ;;
-  "C-02?")
-      # A lease push that names no refspec moves the branch checked out. One that
-      # cannot be named (detached, not a repository) is denied: cannot tell is not a pass.
-      lease_branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) || lease_branch=""
-      case "$lease_branch" in
-        main|master) deny "C-02" "a lease push from a checkout of $lease_branch would force $lease_branch; that is human-only." ;;
-        "")          deny "C-02" "a lease push that names no branch, from a checkout whose branch cannot be read. Name the branch: git push --force-with-lease origin <branch>." ;;
-      esac ;;
-  C-09) deny "C-09" "destructive command." ;;
+# The project's own long-lived branches, one a line, `#` for a comment. Added to main,
+# master and production, which are always protected.
+protected_extra=""
+guard_root=$(git rev-parse --show-toplevel 2>/dev/null) || guard_root=""
+if [ -n "$guard_root" ] && [ -f "$guard_root/.claude/protected-branches" ]; then
+  protected_extra=$(sed -e 's/#.*//' "$guard_root/.claude/protected-branches" 2>/dev/null | tr -s '[:space:]' ' ')
+fi
+case "$(hook_force_or_wipe "$scrubbed" "$protected_extra")" in
+  C-02)           deny "C-02" "force-push is human-only. A --force-with-lease push that names a branch other than a protected one is allowed." ;;
+  C-02:protected) deny "C-02" "a lease push onto a protected branch (main, master, production, or one listed in .claude/protected-branches) is human-only." ;;
+  C-02:unnamed)   deny "C-02" "a lease push must say which branch it moves. Name it: git push --force-with-lease origin <branch>. HEAD, no refspec, --all and --mirror move whatever is checked out where the command runs." ;;
+  C-09)           deny "C-09" "destructive command." ;;
 esac
 
 # C-11 — an npm install whose node_modules is a link.
