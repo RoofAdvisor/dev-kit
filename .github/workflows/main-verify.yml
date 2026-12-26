@@ -56,7 +56,7 @@ jobs:
       - name: Harnesses
         run: |
           fail=0
-          for t in hooks render_registry render_instructions gate_trio statelessness conformance companions scanner_agreement agent_presence notion_sync token_build release relocation workflow_diagnostics render_gates; do
+          for t in hooks render_registry render_instructions gate_trio statelessness conformance companions scanner_agreement agent_presence notion_sync token_build release relocation workflow_diagnostics render_gates scaffold; do
             echo "::group::${t}_test.sh"
             bash "tests/${t}_test.sh" || fail=1
             echo "::endgroup::"

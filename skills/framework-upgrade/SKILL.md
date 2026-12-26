@@ -95,6 +95,13 @@ project's own resolver script — and the registry gates were copies under
 4. Confirm the CI setup step runs `npm ci` (`verify.yml`'s `{{SETUP_CMDS}}`).
 5. Run the project verify. An upgrade that breaks verify is not done.
 
+**Where npm refuses git dependencies** (`npm config get allow-git` answers `none`, the npm 12
+default), do not override it. In place of step 1, copy
+`templates/scaffold/fetch-dev-kit.sh` to `scripts/fetch-dev-kit.sh`, fill
+`{{DEV_KIT_VERSION}}`, remove any `@roofadvisor/dev-kit` entry from `package.json`, and run it
+after `npm ci` locally and in the CI setup step. A later upgrade changes the version in that
+script.
+
 A project with no `package.json` cannot take a dependency; it keeps the registry
 fragment and its honest `SKIPPED`, and this migration does not apply to it.
 

@@ -460,6 +460,13 @@ check "still blocks a variant written after its own test" 2 rule-zero.sh "{\"too
 tc="$tmp/src/tdd-cap"; mkdir -p "$tc"; touch "$tc/gadget-old.ts"
 for k in $(seq -w 1 30); do touch "$tc/gadget.c$k.test.ts"; done
 check "still blocks a duplicate behind many own tests" 2 rule-zero.sh "{\"tool_input\":{\"file_path\":\"$tc/gadget.ts\"}}"
+# Claude Code's two settings files: the shared settings.json beside a personal
+# settings.local.json. project-init step 6 writes the first into repos that hold the second.
+cs="$tmp/src/cc-settings/.claude"; mkdir -p "$cs"; touch "$cs/settings.local.json"
+check "allows settings.json beside settings.local.json" 0 rule-zero.sh "{\"tool_input\":{\"file_path\":\"$cs/settings.json\"}}"
+check "still blocks a settings variant in .claude"      2 rule-zero.sh "{\"tool_input\":{\"file_path\":\"$cs/settings-v2.json\"}}"
+os="$tmp/src/app-settings"; mkdir -p "$os"; touch "$os/settings.local.json"
+check "the settings pair is sanctioned only in .claude" 2 rule-zero.sh "{\"tool_input\":{\"file_path\":\"$os/settings.json\"}}"
 
 echo "session-context.sh"
 # G-02: the load-path fix is the most load-bearing hook in the system and had no test.
