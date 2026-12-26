@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.8.1 — four things a `/project-init` retrofit could not do as written
+
+- **`rule-zero.sh` allows `.claude/settings.json` beside `.claude/settings.local.json`.** It
+  read the first as a variant of the second, so step 6 failed in any repo with local settings.
+- **New: `templates/tests/hooks_test.sh`, the project's own hooks harness.** Step 11 copied
+  the kit's harness, which tests `../hooks` and cannot run outside the plugin, so the
+  scaffolded `gates.yml` job `hooks` could not pass. The new one tests the project's
+  `guard-local.sh` and its wiring. A project that copied the old file replaces it with this one.
+- **New: `templates/scaffold/fetch-dev-kit.sh`, for npm 12.** npm 12 refuses git
+  dependencies by default, so step 9's `github:` devDependency failed. The script clones the
+  pinned tag into the same `node_modules` path, with no npm setting overridden. `gates.yml`
+  runs it where a project has one; projects with an earlier `gates.yml` re-copy it.
+- **`nginx-lb.conf` shares its upstream across workers (`zone`).** Each worker kept its own
+  round-robin turn, so a short cross-instance test could reach only one instance.
+- New harness `tests/scaffold_test.sh`.
+
 ## 2.8.0 — a push needs a verify that passed on its content, and the banner links the skills page
 
 - **New: the pre-push check, `scripts/dev-kit-verified-tree.sh`.** The Stop hook asks a

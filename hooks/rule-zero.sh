@@ -57,6 +57,9 @@ drop_pairs() {
   local m kept=""
   while IFS= read -r m; do
     [ -n "$m" ] || continue
+    # Claude Code's own pair: shared .claude/settings.json beside personal settings.local.json.
+    if [ "$base" = "settings.json" ] && [ "$(basename "$dir")" = ".claude" ] \
+       && [ "$m" = "$dir/settings.local.json" ]; then continue; fi
     case "$(basename "$m")" in
       "${concept}-design.${ext}"|"${concept}-spec.${ext}") continue ;;
       "${stem}.test.${ext}"|"${stem}.spec.${ext}"|"${stem}".*".test.${ext}"|"${stem}".*".spec.${ext}") continue ;;
@@ -93,9 +96,10 @@ if [ -n "$matches" ]; then
     echo "Before creating '${base}', do one of:"
     echo "  1. Edit the existing file instead (usually correct)."
     echo "  2. If it is a second artifact, not a variant, name it for what it owns — a"
-    echo "     name sharing this stem will keep being blocked. (Two pairs are sanctioned:"
-    echo "     a plan beside its spec — plans/<x>.md with specs/<x>-design.md — and a"
-    echo "     source beside its own test — <x>.ts with <x>.test.ts, <x>.py with test_<x>.py.)"
+    echo "     name sharing this stem will keep being blocked. (Three pairs are sanctioned:"
+    echo "     a plan beside its spec — plans/<x>.md with specs/<x>-design.md — a"
+    echo "     source beside its own test — <x>.ts with <x>.test.ts, <x>.py with test_<x>.py —"
+    echo "     and .claude/settings.json beside .claude/settings.local.json.)"
     echo "  3. If the existing file is dead, delete it in this same change."
     echo
     echo "Do not create a variant alongside it. That is how a codebase ends up with"

@@ -4,7 +4,8 @@ name: gates
 #
 # The gate scripts run from node_modules/@roofadvisor/dev-kit/scripts — the kit is a
 # devDependency pinned to a release tag (dev-kit ADR 005), so `npm ci` below is what puts
-# them here, and they are never copied into this repository. A leftover copy under
+# them here, and they are never copied into this repository. A project whose npm refuses
+# git dependencies has scripts/fetch-dev-kit.sh instead, run below. A leftover copy under
 # .github/scripts/ fails this job on purpose: the scanners skip dot-directories, so a
 # forgotten copy would otherwise run stale while this job ran current, and nothing would
 # say so.
@@ -36,6 +37,8 @@ jobs:
         with: { node-version: '20', cache: 'npm' }
       - name: Install the kit (a pinned devDependency)
         run: npm ci --ignore-scripts
+      - name: Fetch the kit (projects whose npm refuses git dependencies)
+        run: if [ -f scripts/fetch-dev-kit.sh ]; then bash scripts/fetch-dev-kit.sh; fi
       - name: No vendored gate copies may remain
         run: |
           if ls .github/scripts/check_*.py >/dev/null 2>&1; then
